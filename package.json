@@ -4,6 +4,7 @@
   "private": true,
   "description": "Kuksi Smart Canteen Management Application (Campus-bites)",
   "scripts": {
+    "dev": "node scripts/dev-local.js",
     "test:rules": "node --test tests/rules.test.js",
     "test:constants": "node --test tests/constants.test.js",
     "test:rules:emu": "firebase emulators:exec --only firestore --project campus-bites-492e5 \"npm run test:rules\"",

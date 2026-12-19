@@ -61,15 +61,10 @@ npm run test:e2e:phase4
 npm run test:phase4
 ```
 
-### 3. Full Emulator Suite (Auth + Firestore + Functions + Hosting)
+### 3. Full Emulator Suite (One-Command Local Run with Seeded Data & Dev Accounts)
 ```bash
-npx firebase emulators:start --project campus-bites-492e5
+npm run dev
 ```
-In a second terminal, seed the emulator and create an initial owner account:
-```bash
-FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 node scripts/seed.js
-FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
-  OWNER_EMAIL=owner@kuksi.app OWNER_PASSWORD='Owner@1234' OWNER_NAME='Kuksi Owner' \
-  node scripts/create-owner.js
-```
-Then open `http://127.0.0.1:5050` in your browser (`js/config.js` auto-connects to the local emulators on `localhost` / `127.0.0.1`).
+This starts Auth, Firestore, Functions, and Hosting emulators, seeds vendors/menu/config, and provisions emulator-only Owner, Staff, and Student accounts, then prints the local URLs (`http://127.0.0.1:5050`) and credentials.
+
+*(Or start raw emulators manually with `npm run emulators` and run `scripts/seed.js` + `scripts/create-owner.js` separately.)*
