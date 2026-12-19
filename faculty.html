@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="theme-color" content="#0B3C6D" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <title>CampusBites | Faculty Dashboard</title>
   
   <link rel="stylesheet" href="css/global.css" />
@@ -13,6 +15,7 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-storage.js"></script>
 </head>
 <body>
@@ -20,8 +23,8 @@
   <!-- Top Navbar -->
   <nav class="navbar">
     <a href="#" class="navbar-brand hide-desktop" onclick="document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebar-overlay').classList.add('active'); return false;">
-      <button class="hamburger"><span></span><span></span><span></span></button>
-      <span style="font-size:18px"><span class="brand-icon" style="font-size:20px">🍽️</span> CB</h1>
+      <button class="hamburger" aria-label="Open menu"><span></span><span></span><span></span></button>
+      <span style="font-size:18px"><span class="brand-icon" style="font-size:20px">🍽️</span> CB</span>
     </a>
     <a href="#" data-route="home" class="navbar-brand hide-mobile">
       <span class="brand-icon">🍽️</span> Campus<span class="brand-accent">Bites</span>
@@ -65,8 +68,12 @@
       <a href="#" data-route="home" class="sidebar-item active">
         <span class="item-icon">🏠</span> Home
       </a>
+      <a href="#" data-route="tokens" class="sidebar-item">
+        <span class="item-icon">🎫</span> Active Tokens
+        <span class="item-badge active-token-badge" style="display:none">0</span>
+      </a>
       <a href="#" data-route="orders" class="sidebar-item">
-        <span class="item-icon">📦</span> My Orders
+        <span class="item-icon">📦</span> Order History
       </a>
       
       <div class="sidebar-section">Account</div>
@@ -96,12 +103,16 @@
       <a href="#" data-route="home" class="bottom-nav-item active">
         <span class="nav-icon">🏠</span><span class="nav-label">Home</span>
       </a>
-      <a href="#" data-route="orders" class="bottom-nav-item">
-        <span class="nav-icon">📦</span><span class="nav-label">Orders</span>
+      <a href="#" data-route="tokens" class="bottom-nav-item">
+        <span class="nav-icon relative">🎫<span class="nav-badge active-token-badge" style="display:none">0</span></span>
+        <span class="nav-label">Tokens</span>
       </a>
       <a href="#" data-cart-toggle class="bottom-nav-item" style="color:var(--accent-dark)">
         <span class="nav-icon relative">🛒<span class="cart-badge" style="position:absolute;top:-2px;right:-8px;background:var(--error);color:var(--white);border-radius:50%;width:14px;height:14px;font-size:9px;font-weight:700;display:none;align-items:center;justify-content:center;border:1px solid var(--white)">0</span></span>
         <span class="nav-label">Cart</span>
+      </a>
+      <a href="#" data-route="orders" class="bottom-nav-item">
+        <span class="nav-icon">📦</span><span class="nav-label">Orders</span>
       </a>
       <a href="#" data-route="profile" class="bottom-nav-item">
         <span class="nav-icon">👤</span><span class="nav-label">Profile</span>
@@ -138,17 +149,18 @@
   <div id="toast-container"></div>
 
   <!-- Scripts -->
-  <script src="js/config.js"></script>
-  <script src="js/data.js"></script>
-  <script src="js/utils.js?v=2"></script>
-  <script src="js/auth.js"></script>
-  <script src="js/notifications.js"></script>
-  <script src="js/payment.js"></script>
-  <script src="js/cart.js"></script>
-  <script src="js/invoice.js"></script>
-  <script src="js/queue.js"></script>
-  <script src="js/orders.js"></script>
-  <script src="js/reviews.js"></script>
-  <script src="js/student.js?v=4"></script>
+  <script src="js/constants.js?v=2"></script>
+  <script src="js/config.js?v=4"></script>
+  <script src="js/data.js?v=2"></script>
+  <script src="js/utils.js?v=4"></script>
+  <script src="js/auth.js?v=2"></script>
+  <script src="js/notifications.js?v=2"></script>
+  <script src="js/payment.js?v=2"></script>
+  <script src="js/cart.js?v=2"></script>
+  <script src="js/invoice.js?v=2"></script>
+  <script src="js/queue.js?v=2"></script>
+  <script src="js/orders.js?v=2"></script>
+  <script src="js/reviews.js?v=2"></script>
+  <script src="js/student.js?v=5"></script>
 </body>
 </html>

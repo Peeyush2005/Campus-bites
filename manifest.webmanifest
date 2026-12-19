@@ -1,0 +1,24 @@
+{
+  "name": "CampusBites — Smart Canteen",
+  "short_name": "CampusBites",
+  "description": "Smart canteen ordering, digital collection tokens, and live order tracking.",
+  "start_url": "/index.html",
+  "display": "standalone",
+  "background_color": "#F8F9FC",
+  "theme_color": "#0B3C6D",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "images/amity-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "images/amity-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -181,7 +181,66 @@
 }
 
 @media (max-width: 480px) {
-  .grid.grid-cols-4, .grid-4 { 
+  .grid.grid-cols-4, .grid-4 {
     grid-template-columns: 1fr !important;
+  }
+}
+
+/* ── Token Verification & Paper Slip ─────────────────────── */
+.verify-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: var(--space-5);
+  margin-bottom: var(--space-6);
+}
+
+.qr-reader-box {
+  width: 100%;
+  max-width: 340px;
+  margin: 0 auto;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px dashed var(--border-dark);
+  background: var(--surface);
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.paper-token-slip {
+  background: var(--white);
+  border: 2px dashed var(--primary);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  text-align: center;
+}
+
+.paper-token-number {
+  font-size: 44px;
+  font-weight: 800;
+  color: var(--primary);
+  line-height: 1.1;
+  margin: var(--space-2) 0;
+}
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #printable-paper-slip,
+  #printable-paper-slip * {
+    visibility: visible !important;
+  }
+  #printable-paper-slip {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    border: 2px solid #000;
+    box-shadow: none;
+  }
+  .no-print {
+    display: none !important;
   }
 }

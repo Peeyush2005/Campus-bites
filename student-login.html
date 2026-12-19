@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="theme-color" content="#0B3C6D" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <title>Student Login | CampusBites</title>
   <link rel="stylesheet" href="css/global.css" />
   <link rel="stylesheet" href="css/components.css" />
@@ -10,6 +12,7 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-storage.js"></script>
 </head>
 <body class="login-page-bg">
@@ -124,9 +127,10 @@
   <div id="toast-container" class="toast-container-fixed"></div>
 
   <!-- Scripts -->
-  <script src="js/config.js"></script>
-  <script src="js/data.js"></script>
-  <script src="js/utils.js"></script>
-  <script src="js/auth.js"></script>
+  <script src="js/constants.js"></script>
+  <script src="js/config.js?v=3"></script>
+  <script src="js/data.js?v=2"></script>
+  <script src="js/utils.js?v=3"></script>
+  <script src="js/auth.js?v=2"></script>
 </body>
 </html>

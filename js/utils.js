@@ -3,7 +3,7 @@
 //  Shared utility functions used across all modules
 // ============================================================
 
-// ─── ID Generator ─────────────────────────────────────────────
+// ─── ID & Sanitization Helpers ────────────────────────────────
 function generateId(prefix = "ID") {
   const now   = new Date();
   const date  = now.toISOString().slice(0,10).replace(/-/g,"");
@@ -11,20 +11,18 @@ function generateId(prefix = "ID") {
   return `${prefix}-${date}-${rand}`;
 }
 
-function generateOrderId() {
-  const date = new Date().toISOString().slice(0,10).replace(/-/g,"");
-  const seq  = String(parseInt(localStorage.getItem("cb_order_seq") || "0") + 1).padStart(4,"0");
-  localStorage.setItem("cb_order_seq", parseInt(seq));
-  return `ORD-${date}-${seq}`;
-}
-
-function generatePickupToken() {
-  return String(Math.floor(Math.random() * 900000) + 100000);
-}
-
 function generateInvoiceId(orderId) {
   const date = new Date().toISOString().slice(0,10).replace(/-/g,"");
   return `INV-${date}-${orderId}`;
+}
+
+function escapeHTML(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 // ─── Date & Time Helpers ───────────────────────────────────────
@@ -67,6 +65,21 @@ function formatCountdown(targetIso) {
 // ─── Currency Helpers ──────────────────────────────────────────
 function formatCurrency(amount) {
   return `₹${Number(amount).toLocaleString("en-IN")}`;
+}
+
+function formatBaseQty(qtyBase, baseUnit) {
+  const n = Number(qtyBase || 0);
+  if (baseUnit === "g" && n >= 1000) {
+    const kg = n / 1000;
+    const kgStr = Number.isInteger(kg) ? String(kg) : kg.toFixed(3).replace(/\.?0+$/, "");
+    return `${kgStr} kg (${n} g)`;
+  }
+  if (baseUnit === "ml" && n >= 1000) {
+    const l = n / 1000;
+    const lStr = Number.isInteger(l) ? String(l) : l.toFixed(3).replace(/\.?0+$/, "");
+    return `${lStr} L (${n} ml)`;
+  }
+  return `${n} ${baseUnit || ""}`.trim();
 }
 
 
@@ -160,13 +173,12 @@ function getCrowdLevel(activeOrderCount) {
   return                            { label:"High",   color:"#FEF2F2", text:"#7F1D1D" };
 }
 
-function getRefundInfo(status) {
-  switch(status) {
-    case "pending":    return { pct:100, label:"Full Refund" };
-    case "accepted":   return { pct:100, label:"Full Refund" };
-    case "preparing":  return { pct:50,  label:"Partial Refund (50%)" };
-    default:           return { pct:0,   label:"No Refund" };
-  }
+function getRefundInfo(status, policy = null) {
+  const rules = policy?.rules || DEFAULT_REFUND_POLICY.rules;
+  const pct = Number(rules[status] ?? 0);
+  if (pct >= 100) return { pct: 100, label: "Full Refund (100%)" };
+  if (pct > 0) return { pct, label: `Partial Refund (${pct}%)` };
+  return { pct: 0, label: "No Refund (0%)" };
 }
 
 // ─── Session Helpers ───────────────────────────────────────────
@@ -367,12 +379,16 @@ function loadScript(src) {
 
 // ─── Status badge helper ──────────────────────────────────────
 const STATUS_STYLES = {
-  pending:   { label:"Pending",    color:"#78350F", bg:"#FFFBEB", dot:"#F59E0B" },
-  accepted:  { label:"Accepted",   color:"#1E3A5F", bg:"#EFF6FF", dot:"#3B82F6" },
-  preparing: { label:"Preparing",  color:"#4C1D95", bg:"#F5F3FF", dot:"#8B5CF6" },
-  ready:     { label:"Ready",      color:"#065F46", bg:"#ECFDF5", dot:"#10B981" },
-  pickedUp:  { label:"Picked Up",  color:"#065F46", bg:"#D1FAE5", dot:"#059669" },
-  cancelled: { label:"Cancelled",  color:"#7F1D1D", bg:"#FEF2F2", dot:"#EF4444" },
+  awaiting_payment: { label:"Awaiting Payment", color:"#78350F", bg:"#FFFBEB", dot:"#F59E0B" },
+  pending:          { label:"Pending",          color:"#78350F", bg:"#FFFBEB", dot:"#F59E0B" },
+  accepted:         { label:"Accepted",         color:"#1E3A5F", bg:"#EFF6FF", dot:"#3B82F6" },
+  preparing:        { label:"Preparing",        color:"#4C1D95", bg:"#F5F3FF", dot:"#8B5CF6" },
+  ready:            { label:"Ready",            color:"#065F46", bg:"#ECFDF5", dot:"#10B981" },
+  verified:         { label:"Verified",         color:"#065F46", bg:"#ECFDF5", dot:"#10B981" },
+  completed:        { label:"Completed",        color:"#065F46", bg:"#D1FAE5", dot:"#059669" },
+  payment_failed:   { label:"Payment Failed",   color:"#7F1D1D", bg:"#FEF2F2", dot:"#EF4444" },
+  cancelled:        { label:"Cancelled",        color:"#7F1D1D", bg:"#FEF2F2", dot:"#EF4444" },
+  refunded:         { label:"Refunded",         color:"#1E3A5F", bg:"#EFF6FF", dot:"#3B82F6" }
 };
 
 function statusBadgeHTML(status) {

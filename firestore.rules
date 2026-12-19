@@ -1,8 +1,154 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEnabled() {
+      return isSignedIn() && request.auth.token.disabled != true;
+    }
+
+    function userRole() {
+      return request.auth.token.role;
+    }
+
+    function isOwner() {
+      return isEnabled() && userRole() == 'owner';
+    }
+
+    function isStaff() {
+      return isEnabled() && userRole() == 'staff';
+    }
+
+    function isStaffForVendor(vendorId) {
+      return isStaff() && request.auth.token.vendorId == vendorId;
+    }
+
+    function hasStaffPerm(perm) {
+      return isStaff()
+        && request.auth.token.permissions is map
+        && request.auth.token.permissions[perm] == true;
+    }
+
+    function isStudentOrFaculty() {
+      return isEnabled() && (userRole() == 'student' || userRole() == 'faculty');
+    }
+
+    // Users: self-read or owner-read; no client create/delete;
+    // self-update restricted strictly to safe profile fields (never role/vendorId/permissions/coins/disabled).
+    match /users/{uid} {
+      allow read: if isEnabled() && (request.auth.uid == uid || isOwner());
+      allow create, delete: if false;
+      allow update: if isEnabled()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name', 'phone', 'dob', 'gender', 'updatedAt']);
+    }
+
+    // Vendors: authenticated read-only; status/metadata updates go through Cloud Functions (audit-logged).
+    match /vendors/{vendorId} {
+      allow read: if isEnabled();
+      allow write: if false;
+    }
+
+    // Menu items: authenticated read-only; edits/availability/pricing go through Cloud Functions (audit-logged).
+    match /menuItems/{itemId} {
+      allow read: if isEnabled();
+      allow write: if false;
+    }
+
+    // Orders: read-only to owning student, assigned vendor staff, or owner; all writes via Cloud Functions.
+    match /orders/{orderId} {
+      allow read: if isEnabled() && (
+        resource.data.userId == request.auth.uid
+        || isStaffForVendor(resource.data.vendorId)
+        || isOwner()
+      );
+      allow write: if false;
+    }
+
+    // Payments: read-only to owning student, assigned vendor staff, or owner; all writes via Cloud Functions.
+    match /payments/{paymentId} {
+      allow read: if isEnabled() && (
+        resource.data.userId == request.auth.uid
+        || isStaffForVendor(resource.data.vendorId)
+        || isOwner()
+      );
+      allow write: if false;
+    }
+
+    // Collection tokens: read-only to owning student, assigned vendor staff, or owner; all writes via Cloud Functions.
+    match /tokens/{tokenId} {
+      allow read: if isEnabled() && (
+        resource.data.userId == request.auth.uid
+        || isStaffForVendor(resource.data.vendorId)
+        || isOwner()
+      );
+      allow write: if false;
+    }
+
+    // Inventory items: read-only to owner or vendor staff with inventory permission; all writes via Cloud Functions.
+    match /inventoryItems/{itemId} {
+      allow read: if isOwner() || (isStaffForVendor(resource.data.vendorId) && hasStaffPerm('inventory'));
+      allow write: if false;
+    }
+
+    // Inventory ledger: strictly append-only via Cloud Functions; update/delete denied to everyone including owner.
+    match /inventoryLedger/{entryId} {
+      allow read: if isOwner() || (isStaffForVendor(resource.data.vendorId) && hasStaffPerm('inventory'));
+      allow create, update, delete: if false;
+    }
+
+    // Audit logs: owner read-only; all writes via Cloud Functions only.
+    match /auditLogs/{logId} {
+      allow read: if isOwner();
+      allow create, update, delete: if false;
+    }
+
+    // Reviews: authenticated read; student/faculty may create only for their own completed order.
+    match /reviews/{reviewId} {
+      allow read: if isEnabled();
+      allow create: if isStudentOrFaculty()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.orderId is string
+        && exists(/databases/$(database)/documents/orders/$(request.resource.data.orderId))
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.userId == request.auth.uid
+        && get(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.status == 'completed';
+      allow update, delete: if false;
+    }
+
+    // Notifications: user can read own notifications and mark them read; creation/deletion server-only.
+    match /notifications/{notifId} {
+      allow read: if isEnabled() && resource.data.userId == request.auth.uid;
+      allow update: if isEnabled()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow create, delete: if false;
+    }
+
+    // Public-to-authenticated app config docs (features, refundPolicy, app).
+    match /config/{docId} {
+      allow read: if isEnabled() && docId in ['features', 'refundPolicy', 'app'];
+      allow write: if false;
+    }
+
+    // Issue reports: user can create/read own; owner can read all.
+    match /reports/{reportId} {
+      allow read: if isOwner() || (isEnabled() && resource.data.userId == request.auth.uid);
+      allow create: if isEnabled() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Server-only daily paper-token counters.
+    match /dailyCounters/{counterId} {
+      allow read, write: if false;
+    }
+
+    // Deny everything else by default.
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

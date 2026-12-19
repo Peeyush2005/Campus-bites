@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta name="theme-color" content="#0B3C6D" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <title>CampusBites | Amity University Smart Food Ordering</title>
   
   <!-- CSS -->
@@ -14,6 +16,7 @@
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-functions.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-storage.js"></script>
 </head>
 <body>
@@ -166,8 +169,8 @@
     </div>
     
     <div class="footer-bottom">
-      <p>&copy; 2026 CampusBites. Project Design Requirement.</p>
-      <p>Amity University • <a href="#" style="color:#666; text-decoration:none;" onclick="event.preventDefault(); if(confirm('Wipe all local simulated data? This will log you out and clear all accounts/orders.')) { localStorage.clear(); sessionStorage.clear(); window.location.reload(); }">Wipe Demo Database</a></p>
+      <p>&copy; 2026 CampusBites. Smart Canteen Management.</p>
+      <p>Amity University</p>
     </div>
   </footer>
 
@@ -177,10 +180,11 @@
   <div id="toast-container" style="position:fixed; bottom:24px; right:24px; z-index:9999; display:flex; flex-direction:column-reverse; gap:10px; pointer-events:none;"></div>
 
   <!-- Scripts -->
-  <script src="js/config.js?v=2"></script>
-  <script src="js/data.js"></script>
-  <script src="js/utils.js?v=2"></script>
-  <script src="js/auth.js"></script>
-  <script src="js/landing.js"></script>
+  <script src="js/constants.js"></script>
+  <script src="js/config.js?v=3"></script>
+  <script src="js/data.js?v=2"></script>
+  <script src="js/utils.js?v=3"></script>
+  <script src="js/auth.js?v=2"></script>
+  <script src="js/landing.js?v=2"></script>
 </body>
 </html>
