@@ -306,6 +306,22 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
   assert.equal(corrEntry.correctsEntryId, con2.entryId);
   assert.equal(corrEntry.note, "Over-reported consumption by 100 g");
 
+  // Correction of an exhausted status marker rejected
+  await assert.rejects(
+    () =>
+      recordStockCorrection.run({
+        data: {
+          itemId: rec.itemId,
+          correctsEntryId: exh.entryId,
+          deltaQty: 50,
+          unit: "g",
+          reason: "Cannot correct status marker"
+        },
+        auth: staffInvAuth
+      }),
+    (err) => err.code === "invalid-argument"
+  );
+
   // Correction driving stock negative rejected
   await assert.rejects(
     () =>

@@ -1373,7 +1373,14 @@ const ADMIN_APP = {
           </td>
           <td>${escapeHTML(formatBaseQty(item.totalReceivedBase || 0, item.baseUnit))}</td>
           <td>${escapeHTML(formatBaseQty(item.totalConsumedBase || 0, item.baseUnit))}</td>
-          <td class="font-700 ${isZero ? "text-error" : "text-primary"}">${escapeHTML(formatBaseQty(item.currentQty, item.baseUnit))}</td>
+          <td class="font-700 ${isZero ? "text-error" : "text-primary"}">
+            ${escapeHTML(formatBaseQty(item.currentQty, item.baseUnit))}
+            ${
+              Number(item.netCorrectionBase || 0) !== 0
+                ? `<div class="text-xs text-muted">Adj: ${Number(item.netCorrectionBase) > 0 ? "+" : ""}${escapeHTML(formatBaseQty(item.netCorrectionBase, item.baseUnit))}</div>`
+                : ""
+            }
+          </td>
           <td>
             ${
               isExhausted
@@ -1410,7 +1417,8 @@ const ADMIN_APP = {
       if (this.invFilters.itemId !== "all" && e.itemId !== this.invFilters.itemId) return false;
       if (this.invFilters.staffUid !== "all" && e.staffUid !== this.invFilters.staffUid) return false;
       if (this.invFilters.date) {
-        const entryDate = (e.createdAt || "").slice(0, 10);
+        const ts = e.timestamp?.toDate ? e.timestamp.toDate() : new Date(e.createdAt || 0);
+        const entryDate = Number.isNaN(ts.getTime()) ? "" : ts.toLocaleDateString("en-CA");
         if (entryDate !== this.invFilters.date) return false;
       }
       return true;
@@ -1472,6 +1480,27 @@ const ADMIN_APP = {
     const ledgerBody = document.getElementById("inventory-ledger-tbody");
     if (ledgerBody) {
       ledgerBody.innerHTML = this.renderInventoryLedgerRowsHTML(this.inventoryLedger);
+    }
+    const itemSel = document.getElementById("inv-filter-item");
+    if (itemSel) {
+      itemSel.innerHTML = `<option value="all">All Materials</option>${this.inventoryItems
+        .map(
+          (i) =>
+            `<option value="${escapeHTML(i.itemId)}" ${this.invFilters.itemId === i.itemId ? "selected" : ""}>${escapeHTML(i.name)}</option>`
+        )
+        .join("")}`;
+    }
+    const staffSel = document.getElementById("inv-filter-staff");
+    if (staffSel) {
+      const staffOptions = Array.from(
+        new Map(this.inventoryLedger.map((e) => [e.staffUid, e.staffName || e.staffUid])).entries()
+      );
+      staffSel.innerHTML = `<option value="all">All Staff</option>${staffOptions
+        .map(
+          ([uid, name]) =>
+            `<option value="${escapeHTML(uid)}" ${this.invFilters.staffUid === uid ? "selected" : ""}>${escapeHTML(name)}</option>`
+        )
+        .join("")}`;
     }
   },
 

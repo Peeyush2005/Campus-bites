@@ -649,9 +649,23 @@ const OWNER_APP = {
       if (this.filters.vendorId !== "all" && e.vendorId !== this.filters.vendorId) return false;
       if (this.filters.invItemId !== "all" && e.itemId !== this.filters.invItemId) return false;
       if (this.filters.invStaffUid !== "all" && e.staffUid !== this.filters.invStaffUid) return false;
-      if (this.filters.invDate && (e.createdAt || "").slice(0, 10) !== this.filters.invDate) return false;
+      if (this.filters.invDate) {
+        const ts = e.timestamp?.toDate ? e.timestamp.toDate() : new Date(e.createdAt || 0);
+        const entryDate = Number.isNaN(ts.getTime()) ? "" : ts.toLocaleDateString("en-CA");
+        if (entryDate !== this.filters.invDate) return false;
+      }
       return true;
     });
+
+    const lowStockItems =
+      this.features?.lowStockAlerts === true
+        ? items.filter(
+            (i) =>
+              i.lowStockThreshold !== null &&
+              i.lowStockThreshold !== undefined &&
+              Number(i.currentQty) <= Number(i.lowStockThreshold)
+          )
+        : [];
 
     const staffOptions = Array.from(
       new Map(this.inventoryLedger.map((e) => [e.staffUid, e.staffName || e.staffUid])).entries()
@@ -671,6 +685,16 @@ const OWNER_APP = {
         </div>
       </div>
 
+      ${
+        lowStockItems.length > 0
+          ? `<div class="card mb-6" style="border-color:var(--warning); background:var(--warning-bg)" data-reveal>
+               <div class="card-body" style="color:var(--warning)">
+                 <strong>⚠️ Low Stock Alert:</strong> ${lowStockItems.map((i) => `${escapeHTML(i.name)} (${escapeHTML(this.vendorName(i.vendorId))}: ${escapeHTML(formatBaseQty(i.currentQty, i.baseUnit))})`).join(", ")}
+               </div>
+             </div>`
+          : ""
+      }
+
       <div class="menu-table-wrapper mb-8" data-reveal>
         <div class="table-controls">
           <h3 class="font-600">Current Stock Across Outlets</h3>
@@ -687,27 +711,62 @@ const OWNER_APP = {
                 <th>Remaining</th>
                 <th>Status</th>
                 <th>Last Updated By</th>
+                <th style="text-align:right">Actions</th>
               </tr>
             </thead>
             <tbody>
               ${
                 items.length
                   ? items
-                      .map(
-                        (i) => `
+                      .map((i) => {
+                        const isExhausted = i.status === INVENTORY_STATUS.EXHAUSTED;
+                        const isZero = Number(i.currentQty) === 0;
+                        const isLow =
+                          this.features?.lowStockAlerts === true &&
+                          i.lowStockThreshold !== null &&
+                          i.lowStockThreshold !== undefined &&
+                          Number(i.currentQty) <= Number(i.lowStockThreshold);
+                        return `
                       <tr>
                         <td style="text-align:left" class="font-600">${escapeHTML(i.name)}</td>
                         <td>${escapeHTML(this.vendorName(i.vendorId))}</td>
                         <td>${escapeHTML(formatBaseQty(i.totalReceivedBase || 0, i.baseUnit))}</td>
                         <td>${escapeHTML(formatBaseQty(i.totalConsumedBase || 0, i.baseUnit))}</td>
-                        <td class="font-700 ${Number(i.currentQty) === 0 ? "text-error" : "text-primary"}">${escapeHTML(formatBaseQty(i.currentQty, i.baseUnit))}</td>
-                        <td><span class="badge ${i.status === INVENTORY_STATUS.EXHAUSTED ? "badge-error" : "badge-success"}">${escapeHTML(capitalize(i.status))}</span></td>
+                        <td class="font-700 ${isZero ? "text-error" : "text-primary"}">
+                          ${escapeHTML(formatBaseQty(i.currentQty, i.baseUnit))}
+                          ${
+                            Number(i.netCorrectionBase || 0) !== 0
+                              ? `<div class="text-xs text-muted">Adj: ${Number(i.netCorrectionBase) > 0 ? "+" : ""}${escapeHTML(formatBaseQty(i.netCorrectionBase, i.baseUnit))}</div>`
+                              : ""
+                          }
+                        </td>
+                        <td>
+                          ${
+                            isExhausted
+                              ? `<span class="badge badge-error">Exhausted</span>`
+                              : isLow
+                              ? `<span class="badge badge-warning">Low Stock</span>`
+                              : `<span class="badge badge-success">Active</span>`
+                          }
+                        </td>
                         <td class="text-xs">${escapeHTML(i.lastUpdatedByName || "—")}<br/><span class="text-muted">${formatDateTime(i.updatedAt)}</span></td>
+                        <td style="text-align:right">
+                          <div class="flex justify-end gap-2 flex-wrap">
+                            <button class="btn btn-outline btn-sm" onclick="OWNER_APP.openReceiveStockModal('${escapeHTML(i.itemId)}')">+ Receive</button>
+                            ${
+                              !isZero
+                                ? `<button class="btn btn-primary btn-sm" onclick="OWNER_APP.openConsumeStockModal('${escapeHTML(i.itemId)}')">− Consume</button>`
+                                : !isExhausted
+                                ? `<button class="btn btn-danger btn-sm" onclick="OWNER_APP.markItemExhausted('${escapeHTML(i.itemId)}')">Mark Exhausted</button>`
+                                : ""
+                            }
+                          </div>
+                        </td>
                       </tr>
-                    `
-                      )
+                    `;
+                      })
                       .join("")
-                  : `<tr><td colspan="7" class="text-muted" style="padding:28px">No inventory items recorded yet.</td></tr>`
+                  : `<tr><td colspan="8" class="text-muted" style="padding:28px">No inventory items recorded yet.</td></tr>`
               }
             </tbody>
           </table>
@@ -741,6 +800,7 @@ const OWNER_APP = {
                 <th>Balance After</th>
                 <th>Staff</th>
                 <th style="text-align:left">Note / Trace</th>
+                <th style="text-align:right">Correction</th>
               </tr>
             </thead>
             <tbody>
@@ -762,11 +822,18 @@ const OWNER_APP = {
                             ${escapeHTML(e.note || "—")}
                             ${e.correctsEntryId ? `<div class="text-xs text-muted">Corrects: <code>${escapeHTML(e.correctsEntryId)}</code></div>` : ""}
                           </td>
+                          <td style="text-align:right">
+                            ${
+                              e.type !== INVENTORY_LEDGER_TYPES.EXHAUSTED
+                                ? `<button class="btn btn-ghost btn-sm" onclick="OWNER_APP.openCorrectionModal('${escapeHTML(e.entryId)}')">Correct</button>`
+                                : "—"
+                            }
+                          </td>
                         </tr>
                       `;
                       })
                       .join("")
-                  : `<tr><td colspan="8" class="text-muted" style="padding:28px">No ledger entries match filters.</td></tr>`
+                  : `<tr><td colspan="9" class="text-muted" style="padding:28px">No ledger entries match filters.</td></tr>`
               }
             </tbody>
           </table>
@@ -775,19 +842,25 @@ const OWNER_APP = {
     `;
   },
 
-  openReceiveStockModal() {
+  openReceiveStockModal(itemId = "") {
+    const existing = itemId ? this.inventoryItems.find((i) => i.itemId === itemId) : null;
     const modalId = "owner-receive-stock-modal";
     document.getElementById(modalId)?.remove();
+    const allowedUnits = existing
+      ? Object.entries(INVENTORY_UNITS)
+          .filter(([, spec]) => spec.baseUnit === existing.baseUnit)
+          .map(([u]) => u)
+      : Object.keys(INVENTORY_UNITS);
     const bodyHtml = `
       <div class="form-group mb-3">
         <label>Outlet</label>
-        <select id="own-rec-vendor" class="form-control">
-          ${this.vendors.map((v) => `<option value="${escapeHTML(v.vendorId)}">${escapeHTML(v.name)}</option>`).join("")}
+        <select id="own-rec-vendor" class="form-control" ${existing ? "disabled" : ""}>
+          ${this.vendors.map((v) => `<option value="${escapeHTML(v.vendorId)}" ${existing?.vendorId === v.vendorId ? "selected" : ""}>${escapeHTML(v.name)}</option>`).join("")}
         </select>
       </div>
       <div class="form-group mb-3">
         <label>Material Name</label>
-        <input type="text" id="own-rec-name" class="form-control" placeholder="e.g. Potato" />
+        <input type="text" id="own-rec-name" class="form-control" value="${escapeHTML(existing?.name || "")}" ${existing ? "readonly" : ""} placeholder="e.g. Potato" />
       </div>
       <div class="grid-2 mb-3">
         <div class="form-group mb-0">
@@ -797,7 +870,7 @@ const OWNER_APP = {
         <div class="form-group mb-0">
           <label>Unit</label>
           <select id="own-rec-unit" class="form-control">
-            ${Object.keys(INVENTORY_UNITS).map((u) => `<option value="${u}">${u}</option>`).join("")}
+            ${allowedUnits.map((u) => `<option value="${u}">${u}</option>`).join("")}
           </select>
         </div>
       </div>
@@ -805,27 +878,144 @@ const OWNER_APP = {
         <label>Note (optional)</label>
         <input type="text" id="own-rec-note" class="form-control" placeholder="Supplier / batch" />
       </div>
-      <button class="btn btn-primary btn-full" onclick="OWNER_APP.submitReceiveStock('${modalId}')">Record Stock Received</button>
+      <button class="btn btn-primary btn-full" onclick="OWNER_APP.submitReceiveStock('${escapeHTML(itemId)}', '${modalId}')">Record Stock Received</button>
     `;
     document.body.insertAdjacentHTML("beforeend", createModalHTML(modalId, "Record Incoming Stock", bodyHtml));
     openModal(modalId);
   },
 
-  async submitReceiveStock(modalId) {
+  async submitReceiveStock(itemId, modalId) {
     const vendorId = document.getElementById("own-rec-vendor").value;
     const name = document.getElementById("own-rec-name").value.trim();
     const qty = Number(document.getElementById("own-rec-qty").value);
     const unit = document.getElementById("own-rec-unit").value;
     const note = document.getElementById("own-rec-note").value.trim();
-    if (!name || !Number.isFinite(qty) || qty <= 0) {
+    if ((!itemId && !name) || !Number.isFinite(qty) || qty <= 0) {
       return showToast("Enter material name and positive quantity.", "error");
     }
     try {
-      await callFunction("recordStockReceived", { vendorId, name, qty, unit, note });
+      await callFunction("recordStockReceived", {
+        vendorId,
+        itemId: itemId || undefined,
+        name: itemId ? undefined : name,
+        qty,
+        unit,
+        note
+      });
       closeModal(modalId);
       showToast("Stock receipt recorded.", "success");
     } catch (err) {
       showToast(err.message || "Failed to record stock.", "error");
+    }
+  },
+
+  openConsumeStockModal(itemId) {
+    const item = this.inventoryItems.find((i) => i.itemId === itemId);
+    if (!item) return;
+    const modalId = "owner-consume-stock-modal";
+    document.getElementById(modalId)?.remove();
+    const allowedUnits = Object.entries(INVENTORY_UNITS)
+      .filter(([, spec]) => spec.baseUnit === item.baseUnit)
+      .map(([u]) => u);
+    const bodyHtml = `
+      <p class="text-sm text-muted mb-3">
+        Material: <strong>${escapeHTML(item.name)}</strong> (${escapeHTML(this.vendorName(item.vendorId))}) • Available: <strong>${escapeHTML(formatBaseQty(item.currentQty, item.baseUnit))}</strong>
+      </p>
+      <div class="grid-2 mb-3">
+        <div class="form-group mb-0">
+          <label>Quantity Consumed</label>
+          <input type="number" step="any" min="0.001" id="own-con-qty" class="form-control" placeholder="250" />
+        </div>
+        <div class="form-group mb-0">
+          <label>Unit</label>
+          <select id="own-con-unit" class="form-control">
+            ${allowedUnits.map((u) => `<option value="${u}">${u}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-group mb-4">
+        <label>Note (optional)</label>
+        <input type="text" id="own-con-note" class="form-control" placeholder="Prep batch" />
+      </div>
+      <button class="btn btn-primary btn-full" onclick="OWNER_APP.submitConsumeStock('${escapeHTML(itemId)}', '${modalId}')">Record Consumption</button>
+    `;
+    document.body.insertAdjacentHTML("beforeend", createModalHTML(modalId, "Record Stock Consumption", bodyHtml));
+    openModal(modalId);
+  },
+
+  async submitConsumeStock(itemId, modalId) {
+    const qty = Number(document.getElementById("own-con-qty").value);
+    const unit = document.getElementById("own-con-unit").value;
+    const note = document.getElementById("own-con-note").value.trim();
+    if (!Number.isFinite(qty) || qty <= 0) return showToast("Enter a valid positive quantity.", "error");
+    try {
+      const res = await callFunction("recordStockConsumed", { itemId, qty, unit, note });
+      closeModal(modalId);
+      showToast(`Consumed! Remaining ${res.name}: ${formatBaseQty(res.currentQty, res.baseUnit)}`, "success");
+    } catch (err) {
+      showToast(err.message || "Failed to record consumption.", "error");
+    }
+  },
+
+  async markItemExhausted(itemId) {
+    const item = this.inventoryItems.find((i) => i.itemId === itemId);
+    if (!item) return;
+    if (!confirm(`Mark '${item.name}' as exhausted? All receipts and history will be preserved.`)) return;
+    try {
+      await callFunction("markStockExhausted", { itemId });
+      showToast(`${item.name} marked as exhausted.`, "warning");
+    } catch (err) {
+      showToast(err.message || "Could not mark item exhausted.", "error");
+    }
+  },
+
+  openCorrectionModal(entryId) {
+    const entry = this.inventoryLedger.find((e) => e.entryId === entryId);
+    if (!entry) return;
+    const modalId = "owner-correct-stock-modal";
+    document.getElementById(modalId)?.remove();
+    const allowedUnits = Object.entries(INVENTORY_UNITS)
+      .filter(([, spec]) => spec.baseUnit === entry.baseUnit)
+      .map(([u]) => u);
+    const bodyHtml = `
+      <p class="text-sm text-muted mb-3">
+        Correcting entry <code>${escapeHTML(entry.entryId)}</code> for <strong>${escapeHTML(entry.itemName)}</strong>. Original entry is preserved permanently.
+      </p>
+      <div class="grid-2 mb-3">
+        <div class="form-group mb-0">
+          <label>Adjustment Delta (+ or −)</label>
+          <input type="number" step="any" id="own-cor-delta" class="form-control" placeholder="-50 or +100" />
+        </div>
+        <div class="form-group mb-0">
+          <label>Unit</label>
+          <select id="own-cor-unit" class="form-control">
+            ${allowedUnits.map((u) => `<option value="${u}">${u}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="form-group mb-4">
+        <label>Mandatory Reason</label>
+        <input type="text" id="own-cor-reason" class="form-control" placeholder="Explain why this correction is needed" required />
+      </div>
+      <button class="btn btn-primary btn-full" onclick="OWNER_APP.submitCorrection('${escapeHTML(entry.itemId)}', '${escapeHTML(entry.entryId)}', '${modalId}')">Submit Traceable Correction</button>
+    `;
+    document.body.insertAdjacentHTML("beforeend", createModalHTML(modalId, "Record Stock Correction", bodyHtml));
+    openModal(modalId);
+  },
+
+  async submitCorrection(itemId, correctsEntryId, modalId) {
+    const deltaQty = Number(document.getElementById("own-cor-delta").value);
+    const unit = document.getElementById("own-cor-unit").value;
+    const reason = document.getElementById("own-cor-reason").value.trim();
+    if (!Number.isFinite(deltaQty) || deltaQty === 0) return showToast("Enter a non-zero delta.", "error");
+    if (reason.length < 3) return showToast("Enter a correction reason (min 3 chars).", "error");
+    try {
+      const res = await callFunction("recordStockCorrection", { itemId, correctsEntryId, deltaQty, unit, reason });
+      closeModal(modalId);
+      const baseUnit = this.inventoryItems.find((i) => i.itemId === itemId)?.baseUnit || "";
+      showToast(`Correction recorded. New balance: ${formatBaseQty(res.currentQty, baseUnit)}`, "success");
+    } catch (err) {
+      showToast(err.message || "Failed to record correction.", "error");
     }
   },
 

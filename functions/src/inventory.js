@@ -509,6 +509,12 @@ const recordStockCorrection = onCall(async (request) => {
     if (orig.itemId !== itemId || orig.vendorId !== item.vendorId) {
       throw new HttpsError("invalid-argument", "Original ledger entry does not belong to this item.");
     }
+    if (orig.type === INVENTORY_LEDGER_TYPES.EXHAUSTED) {
+      throw new HttpsError(
+        "invalid-argument",
+        "Cannot correct an exhaustion status marker; correct a receipt or consumption entry instead."
+      );
+    }
 
     const currentQty = Number(item.currentQty || 0);
     const nextQty = currentQty + deltaBase;
