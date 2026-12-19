@@ -67,23 +67,16 @@ const Reviews = {
       rating: avg,
       metrics: { food, speed, value },
       comment: form.comment.value.trim(),
-      verified: true, // we only show the button if PickedUp anyway
+      verified: true, // only shown for completed orders
       createdAt: new Date().toISOString()
     };
 
     await DB.addReview(review);
-    
+
     // Tag the order locally so we don't show the Review button again for this order
     const flags = JSON.parse(localStorage.getItem(`cb_reviewed_${session.userId}`) || "{}");
     flags[orderId] = review.id;
     localStorage.setItem(`cb_reviewed_${session.userId}`, JSON.stringify(flags));
-
-    // Update vendor avg rating in real DB
-    const v = await DB.getVendor(vendorId);
-    if(v) {
-      const newRating = ((v.rating * v.reviewCount) + avg) / (v.reviewCount + 1);
-      await DB.updateVendor(vendorId, { rating: newRating, reviewCount: v.reviewCount + 1 });
-    }
 
     closeModal('review-modal');
     showToast("Thanks for your review! ⭐", "success");

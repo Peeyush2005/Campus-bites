@@ -1,157 +1,169 @@
 // ============================================================
-//  CampusBites — js/payment.js
-//  Razorpay standard checkout integration + Simulated flow
+//  Kuksi / CampusBites — js/payment.js
+//  Server-verified Razorpay checkout flow.
+//  Emulator test modal is strictly gated to Firebase Emulator.
 // ============================================================
 
 const Payment = {
-  // Returns a Promise that resolves if payment is successful, rejects if failed/cancelled
-  async processPayment(amount, method, coinsUsed = 0, userData = null) {
-
-    // Simulate Coin Payment
-    if (method === "coins") {
-      return this._processCoinPayment(amount, coinsUsed, userData);
-    }
-
-    // Simulate Real Gateway (If Razorpay not set up or running locally)
-    if (!RAZORPAY_KEY_ID || RAZORPAY_KEY_ID.includes("YOUR_KEY")) {
-      return this._simulateGateway(amount, method);
-    }
-
-    // Try Razorpay standard checkout
-    return this._processRazorpay(amount, userData);
-  },
-
-  async _processCoinPayment(amount, coinsUsed, userData) {
-    return new Promise((resolve, reject) => {
-      // Must have enough coins
-      if (userData.coins < amount) {
-        return reject(new Error("Insufficient coins for this purchase."));
-      }
-
-      // Simulate network delay
-      setTimeout(async () => {
-        // Deduct coins locally
-        userData.coins -= amount;
-        userData.coinHistory.unshift({
-          amount: -amount,
-          desc: "Payment for order",
-          date: new Date().toISOString()
-        });
-        await DB.setUser(userData.uid, userData);
-
-        resolve({ success: true, method: "coins", ref: "COIN-" + Date.now() });
-      }, 1500);
+  async checkout({ vendorId, items, timeSlot, paymentMethod = "razorpay", userData = null }) {
+    // 1. Create server-validated order + Razorpay order
+    const orderRes = await callFunction("createPaymentOrder", {
+      vendorId,
+      items: items.map((i) => ({ id: i.id, qty: i.qty })),
+      timeSlot,
+      paymentMethod
     });
+
+    // 2. Emulator-only test gateway (unreachable in production; server also rejects outside emulator)
+    if (orderRes.emulatorMode === true && isEmulatorEnvironment()) {
+      return this._runEmulatorCheckout(orderRes);
+    }
+
+    // 3. Production / Razorpay Test-Key Checkout
+    return this._runRazorpayCheckout(orderRes, userData);
   },
 
-
-  async _simulateGateway(amount, method) {
+  async _runEmulatorCheckout(orderRes) {
     return new Promise((resolve, reject) => {
-      const modalHtml = `
-        <div style="text-align:center; padding:20px">
-           <div style="font-size:40px; margin-bottom:10px">💳</div>
-           <h3 style="margin-bottom:10px">Secure Payment Gateway</h3>
-           <p style="font-size:32px; font-weight:800; color:var(--text-dark)">₹${amount}</p>
-           <p style="color:var(--text-muted); font-size:14px; margin-bottom:24px">This is a simulation since no API key was provided.</p>
-           <button id="sim-pay-btn" class="btn btn-success btn-full btn-lg">Approve Payment (Demo)</button>
-           <button id="sim-cancel-btn" class="btn btn-ghost btn-full mt-2" style="color:var(--error)">Cancel Transaction</button>
-        </div>
-      `;
-
-      const modalId = "gateway-modal";
+      const modalId = "emulator-gateway-modal";
       const oldModal = document.getElementById(modalId);
       if (oldModal) oldModal.remove();
 
-      // Inject Modal
-      document.body.insertAdjacentHTML('beforeend', createModalHTML(modalId, "Demo Payment", modalHtml));
+      const bodyHtml = `
+        <div style="text-align:center; padding:16px">
+          <div class="badge badge-warning mb-3">EMULATOR ONLY — NOT AVAILABLE IN PRODUCTION</div>
+          <div style="font-size:36px; margin-bottom:8px">💳</div>
+          <h3 style="margin-bottom:6px">Razorpay Emulator Checkout</h3>
+          <p style="font-size:12px; color:var(--text-muted); margin-bottom:12px">
+            Order: <strong>${escapeHTML(orderRes.orderId)}</strong><br/>
+            Gateway Order: <code>${escapeHTML(orderRes.razorpayOrderId)}</code>
+          </p>
+          <p style="font-size:32px; font-weight:800; color:var(--text-dark); margin-bottom:20px">
+            ₹${orderRes.amount}
+          </p>
+          <button id="emu-pay-success-btn" class="btn btn-success btn-full btn-lg">
+            Confirm Test Payment
+          </button>
+          <button id="emu-pay-fail-btn" class="btn btn-ghost btn-full mt-2" style="color:var(--error)">
+            Simulate Payment Failure / Cancel
+          </button>
+        </div>
+      `;
+
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        createModalHTML(modalId, "Emulator Payment Gateway", bodyHtml)
+      );
       openModal(modalId);
 
-      document.getElementById("sim-pay-btn").onclick = () => {
-        document.getElementById("sim-pay-btn").innerHTML = "Processing...";
-        setTimeout(() => {
+      const successBtn = document.getElementById("emu-pay-success-btn");
+      const failBtn = document.getElementById("emu-pay-fail-btn");
+
+      successBtn.onclick = async () => {
+        successBtn.disabled = true;
+        failBtn.disabled = true;
+        successBtn.textContent = "Verifying payment...";
+        try {
+          const verified = await callFunction("emulatorCompleteTestPayment", {
+            orderId: orderRes.orderId
+          });
           closeModal(modalId);
-          resolve({ success: true, method: method, ref: "SIM-" + generateId("PAY") });
-        }, 1500);
+          resolve(verified);
+        } catch (err) {
+          closeModal(modalId);
+          reject(err);
+        }
       };
 
-      document.getElementById("sim-cancel-btn").onclick = () => {
+      failBtn.onclick = async () => {
+        successBtn.disabled = true;
+        failBtn.disabled = true;
+        try {
+          await callFunction("markPaymentFailed", {
+            orderId: orderRes.orderId,
+            reason: "Payment cancelled in emulator checkout"
+          });
+        } catch (_) {}
         closeModal(modalId);
-        reject(new Error("Payment cancelled by user."));
+        reject(new Error("Payment cancelled or failed. No token was issued."));
       };
     });
   },
 
-  async _processRazorpay(amount, userData) {
-    return new Promise(async (resolve, reject) => {
-      try {
-        await loadScript("https://checkout.razorpay.com/v1/checkout.js");
-      } catch (err) {
-        return reject(new Error("Failed to load Razorpay SDK"));
-      }
+  async _runRazorpayCheckout(orderRes, userData) {
+    await loadScript("https://checkout.razorpay.com/v1/checkout.js");
+    if (typeof window.Razorpay !== "function") {
+      throw new Error("Razorpay Checkout SDK failed to load.");
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
 
       const options = {
-        key: RAZORPAY_KEY_ID, // Enter the Key ID generated from Razorpay Dashboard
-        amount: Math.round(amount * 100), // Amount is in currency subunits (paise)
-        currency: "INR",
-        name: "CampusBites",
-        description: "Food Order Payment",
-        image: "https://via.placeholder.com/150/0B3C6D/FFFFFF/?text=CB", // Fallback logo
-        handler: function (response) {
-          // Success
-          resolve({
-            success: true,
-            method: "razorpay",
-            ref: response.razorpay_payment_id
-          });
+        key: orderRes.keyId || RAZORPAY_KEY_ID,
+        amount: orderRes.amountPaise,
+        currency: orderRes.currency || "INR",
+        order_id: orderRes.razorpayOrderId,
+        name: APP_NAME,
+        description: `Order ${orderRes.orderId}`,
+        handler: async (response) => {
+          if (settled) return;
+          settled = true;
+          try {
+            const verified = await callFunction("verifyPayment", {
+              orderId: orderRes.orderId,
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature
+            });
+            resolve(verified);
+          } catch (err) {
+            reject(err);
+          }
         },
         prefill: {
-          name: userData ? userData.name : "Campus Student",
-          email: userData ? userData.email : "",
-          contact: userData ? userData.phone : ""
+          name: userData?.name || "",
+          email: userData?.email || "",
+          contact: userData?.phone || ""
         },
         theme: {
           color: "#0B3C6D"
         },
-        config: {
-          display: {
-            blocks: {
-              upi: {
-                name: "Pay via UPI",
-                instruments: [
-                  { method: "upi" }
-                ]
-              },
-              other: {
-                name: "Other Payment Modes",
-                instruments: [
-                  { method: "card" },
-                  { method: "netbanking" },
-                  { method: "wallet" },
-                  { method: "paylater" }
-                ]
-              }
-            },
-            sequence: ["block.upi", "block.other"],
-            preferences: {
-              show_default_blocks: false
-            }
-          }
-        },
         modal: {
-          ondismiss: function () {
-            reject(new Error("Payment cancelled by user"));
+          ondismiss: async () => {
+            if (settled) return;
+            settled = true;
+            try {
+              await callFunction("markPaymentFailed", {
+                orderId: orderRes.orderId,
+                reason: "Payment dismissed by user"
+              });
+            } catch (_) {}
+            reject(new Error("Payment cancelled. No collection token was generated."));
           }
         }
       };
 
       try {
         const rzp = new window.Razorpay(options);
-        rzp.on('payment.failed', function (response) {
-          reject(new Error(response.error.description || "Payment failed"));
+        rzp.on("payment.failed", async (response) => {
+          if (settled) return;
+          settled = true;
+          const reason = response?.error?.description || "Payment failed at gateway";
+          try {
+            await callFunction("markPaymentFailed", {
+              orderId: orderRes.orderId,
+              reason
+            });
+          } catch (_) {}
+          reject(new Error(reason));
         });
         rzp.open();
-      } catch (e) {
-        reject(e);
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
       }
     });
   }

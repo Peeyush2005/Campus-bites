@@ -280,4 +280,19 @@
     background: var(--surface);
     font-size: 13px;
   }
+  .pickup-token-box .token-value {
+    font-size: 36px;
+    letter-spacing: 5px;
+  }
+  .time-slot-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.qr-code-wrap img,
+.qr-code-wrap canvas {
+  border: 8px solid var(--white);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  background: var(--white);
 }
