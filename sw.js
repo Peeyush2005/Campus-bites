@@ -4,7 +4,7 @@
 //  never caches Firestore, Auth, Functions, or Razorpay calls).
 // ============================================================
 
-const CACHE_NAME = "kuksi-shell-v2";
+const CACHE_NAME = "kuksi-demo-v1";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -22,7 +22,7 @@ const SHELL_ASSETS = [
   "/css/student.css",
   "/css/admin.css",
   "/js/constants.js",
-  "/js/config.js",
+  "/js/demo-backend.js",
   "/js/data.js",
   "/js/utils.js",
   "/js/auth.js",

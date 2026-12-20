@@ -53,6 +53,12 @@ const LandingApp = {
 
     await this.renderMenuPreview(isSignedIn, ctaHref);
 
+    if (typeof DemoBackend !== "undefined") {
+      DemoBackend.subscribe(() => {
+        this.renderMenuPreview(isSignedIn, ctaHref);
+      });
+    }
+
     window.addEventListener("scroll", debounce(() => {
       const nav = document.querySelector(".navbar");
       if (!nav) return;
@@ -69,15 +75,21 @@ const LandingApp = {
     let restaurant = null;
     let items = [];
 
-    try {
-      const res = await fetch(this._previewEndpoint(), { method: "GET" });
-      if (res.ok) {
-        const data = await res.json();
-        restaurant = data.restaurant || null;
-        items = Array.isArray(data.items) ? data.items : [];
+    if (typeof DemoBackend !== "undefined") {
+      const preview = DemoBackend.getPublicMenuPreview();
+      restaurant = preview.restaurant;
+      items = preview.items;
+    } else {
+      try {
+        const res = await fetch(this._previewEndpoint(), { method: "GET" });
+        if (res.ok) {
+          const data = await res.json();
+          restaurant = data.restaurant || null;
+          items = Array.isArray(data.items) ? data.items : [];
+        }
+      } catch (_) {
+        // Fallback for signed-in users if HTTP preview endpoint is unavailable
       }
-    } catch (_) {
-      // Fallback for signed-in users if HTTP preview endpoint is unavailable
     }
 
     if (items.length === 0 && isSignedIn) {
