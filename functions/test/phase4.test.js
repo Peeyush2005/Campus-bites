@@ -28,7 +28,7 @@ const {
   setRazorpayClientFactory,
   computePaymentSignature
 } = require("../src/razorpayClient");
-const { ROLES, ORDER_STATUS, TOKEN_STATUS, FEATURES } = require("../src/constants");
+const { ROLES, RESTAURANT_ID, ORDER_STATUS, TOKEN_STATUS, FEATURES } = require("../src/constants");
 
 const db = getFirestore();
 const auth = getAuth();
@@ -119,8 +119,7 @@ async function setupActors() {
     data: {
       email: "staff@kuksi.app",
       password: "Staff@1234",
-      name: "Staff V1",
-      vendorId: "vendor_1",
+      name: "Kuksi Staff",
       permissions: { orders: true, menu: true, inventory: true }
     },
     auth: ownerAuth
@@ -130,7 +129,7 @@ async function setupActors() {
     token: {
       email: "staff@kuksi.app",
       role: ROLES.STAFF,
-      vendorId: "vendor_1",
+      vendorId: RESTAURANT_ID,
       permissions: staff.permissions,
       disabled: false
     }
@@ -152,9 +151,9 @@ async function setupActors() {
   return { ownerAuth, staffAuth, studentAuth };
 }
 
-async function createPaidOrder(studentAuth, vendorId = "vendor_1", itemId = "item_001", qty = 1) {
+async function createPaidOrder(studentAuth, itemId = "item_001", qty = 1) {
   const orderRes = await createPaymentOrder.run({
-    data: { vendorId, timeSlot: "1:00 PM", items: [{ id: itemId, qty }] },
+    data: { timeSlot: "1:00 PM", items: [{ id: itemId, qty }] },
     auth: studentAuth
   });
   const payId = `pay_${orderRes.orderId}`;
@@ -186,37 +185,44 @@ test.beforeEach(async () => {
   await clearAll();
   installStub();
 
-  await db.collection("vendors").doc("vendor_1").set({
-    vendorId: "vendor_1",
-    name: "Fano's Bakery",
+  await db.collection("vendors").doc(RESTAURANT_ID).set({
+    vendorId: RESTAURANT_ID,
+    name: "Kuksi",
     isOpen: true,
-    missedOrdersCount: 0
+    missedOrdersCount: 0,
+    categories: [
+      { id: "cat_1", name: "Puffs" },
+      { id: "cat_2", name: "Cold Coffee" }
+    ]
   });
   await db.collection("menuItems").doc("item_001").set({
     id: "item_001",
-    vendorId: "vendor_1",
+    vendorId: RESTAURANT_ID,
     name: "Veg Puff",
     category: "Puffs",
     price: 20,
-    available: true
+    available: true,
+    archived: false,
+    sortOrder: 0
   });
   await db.collection("menuItems").doc("item_002").set({
     id: "item_002",
-    vendorId: "vendor_1",
+    vendorId: RESTAURANT_ID,
     name: "Cold Coffee",
     category: "Cold Coffee",
     price: 70,
-    available: true
+    available: true,
+    archived: false,
+    sortOrder: 1
   });
 });
 
 test("owner-only issueRefund rejects staff/students, refunds payment, invalidates token, and reconciles report totals", async () => {
   const { ownerAuth, staffAuth, studentAuth } = await setupActors();
 
-  const ord1 = await createPaidOrder(studentAuth, "vendor_1", "item_001", 2); // ₹40
-  const ord2 = await createPaidOrder(studentAuth, "vendor_1", "item_002", 1); // ₹70
+  const ord1 = await createPaidOrder(studentAuth, "item_001", 2); // ₹40
+  const ord2 = await createPaidOrder(studentAuth, "item_002", 1); // ₹70
 
-  // Staff and student cannot call issueRefund
   await assert.rejects(
     () =>
       issueRefund.run({
@@ -234,7 +240,6 @@ test("owner-only issueRefund rejects staff/students, refunds payment, invalidate
     (err) => err.code === "permission-denied"
   );
 
-  // Owner issues 50% manual refund on ord1 (₹20)
   const refRes = await issueRefund.run({
     data: { orderId: ord1.orderId, overridePct: 50, reason: "Partial quality refund" },
     auth: ownerAuth
@@ -247,12 +252,11 @@ test("owner-only issueRefund rejects staff/students, refunds payment, invalidate
   assert.equal(tok1.status, TOKEN_STATUS.INVALIDATED);
   assert.equal((await db.collection("activeTokenCodes").doc(ord1.tokenCode).get()).exists, false);
 
-  // Reconcile report totals directly from payments collection
   const paymentsSnap = await db.collection("payments").get();
   const payments = paymentsSnap.docs.map((d) => d.data());
   const gross = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
   const refunded = payments.reduce((s, p) => s + Number(p.refundedAmount || 0), 0);
-  assert.equal(gross, 110); // 40 + 70
+  assert.equal(gross, 110);
   assert.equal(refunded, 20);
   assert.equal(gross - refunded, 90);
   assert.ok(ord2.orderId);
@@ -261,23 +265,21 @@ test("owner-only issueRefund rejects staff/students, refunds payment, invalidate
 test("autoCancelStaleOrders cancels stale pending orders, refunds 100%, and expires stale checkouts", async () => {
   const { staffAuth, studentAuth } = await setupActors();
 
-  const staleOrd = await createPaidOrder(studentAuth, "vendor_1", "item_001", 1);
-  const freshOrd = await createPaidOrder(studentAuth, "vendor_1", "item_002", 1);
-  const acceptedOrd = await createPaidOrder(studentAuth, "vendor_1", "item_001", 1);
+  const staleOrd = await createPaidOrder(studentAuth, "item_001", 1);
+  const freshOrd = await createPaidOrder(studentAuth, "item_002", 1);
+  const acceptedOrd = await createPaidOrder(studentAuth, "item_001", 1);
 
   await staffUpdateOrderStatus.run({
     data: { orderId: acceptedOrd.orderId, newStatus: ORDER_STATUS.ACCEPTED },
     auth: staffAuth
   });
 
-  // Backdate staleOrd.autoCancelAt and acceptedOrd.autoCancelAt into the past
   const pastIso = new Date(Date.now() - 60 * 1000).toISOString();
   await db.collection("orders").doc(staleOrd.orderId).update({ autoCancelAt: pastIso });
   await db.collection("orders").doc(acceptedOrd.orderId).update({ autoCancelAt: pastIso });
 
-  // Create an abandoned awaiting_payment order older than 30 min
   const abandoned = await createPaymentOrder.run({
-    data: { vendorId: "vendor_1", timeSlot: "5:00 PM", items: [{ id: "item_001", qty: 1 }] },
+    data: { timeSlot: "5:00 PM", items: [{ id: "item_001", qty: 1 }] },
     auth: studentAuth
   });
   await db
@@ -302,14 +304,13 @@ test("autoCancelStaleOrders cancels stale pending orders, refunds 100%, and expi
   const abandonedAfter = (await db.collection("orders").doc(abandoned.orderId).get()).data();
   assert.equal(abandonedAfter.status, ORDER_STATUS.PAYMENT_FAILED);
 
-  const vendorAfter = (await db.collection("vendors").doc("vendor_1").get()).data();
+  const vendorAfter = (await db.collection("vendors").doc(RESTAURANT_ID).get()).data();
   assert.equal(vendorAfter.missedOrdersCount, 1);
 });
 
 test("disabled users cannot call any callable; FEATURES flags toggle behavior cleanly", async () => {
   const { ownerAuth, staffAuth, studentAuth } = await setupActors();
 
-  // Disable student and staff
   await setUserDisabled.run({
     data: { uid: studentAuth.uid, disabled: true, reason: "Test disable" },
     auth: ownerAuth
@@ -322,7 +323,7 @@ test("disabled users cannot call any callable; FEATURES flags toggle behavior cl
   await assert.rejects(
     () =>
       createPaymentOrder.run({
-        data: { vendorId: "vendor_1", timeSlot: "1:00 PM", items: [{ id: "item_001", qty: 1 }] },
+        data: { timeSlot: "1:00 PM", items: [{ id: "item_001", qty: 1 }] },
         auth: studentAuth
       }),
     (err) => err.code === "permission-denied"
@@ -338,19 +339,17 @@ test("disabled users cannot call any callable; FEATURES flags toggle behavior cl
   await assert.rejects(
     () =>
       recordStockReceived.run({
-        data: { vendorId: "vendor_1", name: "Sugar", qty: 1, unit: "kg" },
+        data: { name: "Sugar", qty: 1, unit: "kg" },
         auth: staffAuth
       }),
     (err) => err.code === "permission-denied"
   );
 
-  // Re-enable both and test FEATURES flags on/off paths
   await setUserDisabled.run({ data: { uid: studentAuth.uid, disabled: false }, auth: ownerAuth });
   await setUserDisabled.run({ data: { uid: staffAuth.uid, disabled: false }, auth: ownerAuth });
 
-  // 1. lowStockAlerts = true blocks ordering menu item linked to exhausted inventory
   const inv = await recordStockReceived.run({
-    data: { vendorId: "vendor_1", name: "Flour", qty: 100, unit: "g", lowStockThreshold: 50 },
+    data: { name: "Flour", qty: 100, unit: "g", lowStockThreshold: 50 },
     auth: staffAuth
   });
   const con = await recordStockConsumed.run({
@@ -364,13 +363,12 @@ test("disabled users cannot call any callable; FEATURES flags toggle behavior cl
   await assert.rejects(
     () =>
       createPaymentOrder.run({
-        data: { vendorId: "vendor_1", timeSlot: "1:00 PM", items: [{ id: "item_001", qty: 1 }] },
+        data: { timeSlot: "1:00 PM", items: [{ id: "item_001", qty: 1 }] },
         auth: studentAuth
       }),
-    (err) => err.code === "failed-precondition"
+    (err) => err.code === "failed-precondition" && err.details?.code === "MENU_CHANGED"
   );
 
-  // 2. partialConsumption = false rejects partial consumption; stockApproval = true blocks staff correction
   await recordStockReceived.run({
     data: { itemId: inv.itemId, qty: 200, unit: "g" },
     auth: staffAuth
@@ -404,7 +402,6 @@ test("disabled users cannot call any callable; FEATURES flags toggle behavior cl
     (err) => err.code === "failed-precondition"
   );
 
-  // Owner can still record correction when stockApproval = true
   const ownerCorr = await recordStockCorrection.run({
     data: {
       itemId: inv.itemId,

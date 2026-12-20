@@ -9,12 +9,14 @@ const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https")
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const {
   ROLES,
+  RESTAURANT_ID,
   ORDER_STATUS,
   TOKEN_STATUS,
   FEATURES,
   INVENTORY_STATUS
 } = require("./constants");
-const { requireRole, writeAuditLog } = require("./audit");
+const { requireRole, resolvePinnedVendorId, writeAuditLog } = require("./audit");
+const { isItemWithinSchedule } = require("./menuSchedule");
 const {
   RAZORPAY_KEY_SECRET,
   RAZORPAY_WEBHOOK_SECRET,
@@ -305,19 +307,22 @@ const createPaymentOrder = onCall(
   async (request) => {
     const ctx = await requireRole(request, [ROLES.STUDENT, ROLES.FACULTY]);
 
-    const vendorId = typeof request.data?.vendorId === "string" ? request.data.vendorId.trim() : "";
+    const vendorId = resolvePinnedVendorId(request.data?.vendorId);
     const timeSlot = typeof request.data?.timeSlot === "string" ? request.data.timeSlot.trim().slice(0, 40) : "";
     const rawItems = Array.isArray(request.data?.items) ? request.data.items : [];
     const paymentMethod = typeof request.data?.paymentMethod === "string" ? request.data.paymentMethod.trim() : "razorpay";
+    const hasExpectedTotal =
+      request.data?.expectedTotalPaise !== undefined && request.data?.expectedTotalPaise !== null;
+    const expectedTotalPaise = hasExpectedTotal ? Number(request.data.expectedTotalPaise) : null;
 
-    if (!vendorId) {
-      throw new HttpsError("invalid-argument", "vendorId is required.");
-    }
     if (!timeSlot) {
       throw new HttpsError("invalid-argument", "Please select a pickup time slot.");
     }
     if (rawItems.length === 0 || rawItems.length > 50) {
       throw new HttpsError("invalid-argument", "Cart must contain between 1 and 50 items.");
+    }
+    if (hasExpectedTotal && (!Number.isInteger(expectedTotalPaise) || expectedTotalPaise < 0)) {
+      throw new HttpsError("invalid-argument", "expectedTotalPaise must be a non-negative integer.");
     }
 
     const db = getFirestore();
@@ -330,52 +335,117 @@ const createPaymentOrder = onCall(
       throw new HttpsError("invalid-argument", "Unsupported payment method.");
     }
 
-    // Merge duplicate item IDs and validate quantities
-    const qtyByItemId = new Map();
+    // Merge duplicate item IDs and validate quantities + optional expectedPricePaise
+    const lineByItemId = new Map();
     for (const entry of rawItems) {
       const itemId = typeof entry?.id === "string" ? entry.id.trim() : "";
       const qty = Number(entry?.qty);
+      const hasExpPrice = entry?.expectedPricePaise !== undefined && entry?.expectedPricePaise !== null;
+      const expPricePaise = hasExpPrice ? Number(entry.expectedPricePaise) : null;
+
       if (!itemId || !Number.isInteger(qty) || qty < 1 || qty > 50) {
         throw new HttpsError("invalid-argument", "Each cart item must have a valid id and integer quantity (1-50).");
       }
-      const nextQty = (qtyByItemId.get(itemId) || 0) + qty;
-      if (nextQty > 50) {
-        throw new HttpsError("invalid-argument", "Maximum quantity per item is 50.");
+      if (hasExpPrice && (!Number.isInteger(expPricePaise) || expPricePaise <= 0)) {
+        throw new HttpsError("invalid-argument", "expectedPricePaise must be a positive integer.");
       }
-      qtyByItemId.set(itemId, nextQty);
+
+      const prev = lineByItemId.get(itemId);
+      if (prev) {
+        const nextQty = prev.qty + qty;
+        if (nextQty > 50) {
+          throw new HttpsError("invalid-argument", "Maximum quantity per item is 50.");
+        }
+        if (hasExpPrice && prev.expectedPricePaise !== null && prev.expectedPricePaise !== expPricePaise) {
+          throw new HttpsError("invalid-argument", "Conflicting expectedPricePaise for duplicate item.");
+        }
+        prev.qty = nextQty;
+        if (hasExpPrice) prev.expectedPricePaise = expPricePaise;
+      } else {
+        lineByItemId.set(itemId, { qty, expectedPricePaise: expPricePaise });
+      }
     }
 
     const vendorSnap = await db.collection("vendors").doc(vendorId).get();
     if (!vendorSnap.exists) {
-      throw new HttpsError("not-found", "Vendor not found.");
+      throw new HttpsError("not-found", "Restaurant not found.");
     }
     const vendor = vendorSnap.data();
     if (vendor.isOpen !== true) {
-      throw new HttpsError("failed-precondition", "This vendor is currently closed. Please try again later.");
+      throw new HttpsError("failed-precondition", `${vendor.name || "Kuksi"} is currently closed. Please try again later.`);
     }
 
-    const itemIds = Array.from(qtyByItemId.keys());
+    const itemIds = Array.from(lineByItemId.keys());
     const itemRefs = itemIds.map((id) => db.collection("menuItems").doc(id));
     const itemSnaps = await db.getAll(...itemRefs);
 
     const verifiedItems = [];
-    let totalAmount = 0;
+    const changedItems = [];
+    let totalPaise = 0;
+    const nowDate = new Date();
 
     for (let i = 0; i < itemSnaps.length; i++) {
       const snap = itemSnaps[i];
+      const itemId = itemIds[i];
+      const line = lineByItemId.get(itemId);
+
       if (!snap.exists) {
-        throw new HttpsError("not-found", `Menu item '${itemIds[i]}' does not exist.`);
+        changedItems.push({
+          id: itemId,
+          name: itemId,
+          reason: "archived",
+          available: false,
+          archived: true,
+          currentPricePaise: null
+        });
+        continue;
       }
+
       const item = snap.data();
-      if (item.vendorId !== vendorId) {
-        throw new HttpsError("invalid-argument", "All items must belong to the selected vendor.");
+      if (item.vendorId !== RESTAURANT_ID || item.archived === true) {
+        changedItems.push({
+          id: snap.id,
+          name: item.name || snap.id,
+          reason: "archived",
+          available: false,
+          archived: true,
+          currentPricePaise: null
+        });
+        continue;
       }
-      if (item.available !== true) {
-        throw new HttpsError("failed-precondition", `${item.name} is currently sold out.`);
-      }
+
       const price = Number(item.price);
       if (!Number.isFinite(price) || price <= 0) {
         throw new HttpsError("failed-precondition", `Invalid server price for ${item.name}.`);
+      }
+      const pricePaise = Math.round(price * 100);
+
+      if (item.available !== true) {
+        changedItems.push({
+          id: snap.id,
+          name: item.name,
+          reason: "unavailable",
+          available: false,
+          archived: false,
+          currentPrice: price,
+          currentPricePaise: pricePaise
+        });
+        continue;
+      }
+
+      if (!isItemWithinSchedule(item, nowDate)) {
+        changedItems.push({
+          id: snap.id,
+          name: item.name,
+          reason: "outside_schedule",
+          available: false,
+          archived: false,
+          withinSchedule: false,
+          schedule: item.schedule || null,
+          currentPrice: price,
+          currentPricePaise: pricePaise
+        });
+        continue;
       }
 
       if (features.lowStockAlerts === true && item.inventoryItemId) {
@@ -383,23 +453,59 @@ const createPaymentOrder = onCall(
         if (invSnap.exists) {
           const inv = invSnap.data();
           if (inv.status === INVENTORY_STATUS.EXHAUSTED || Number(inv.currentQty) <= 0) {
-            throw new HttpsError("failed-precondition", `${item.name} is out of stock.`);
+            changedItems.push({
+              id: snap.id,
+              name: item.name,
+              reason: "out_of_stock",
+              available: false,
+              archived: false,
+              currentPrice: price,
+              currentPricePaise: pricePaise
+            });
+            continue;
           }
         }
       }
 
-      const qty = qtyByItemId.get(snap.id);
-      totalAmount += price * qty;
+      if (line.expectedPricePaise !== null && line.expectedPricePaise !== pricePaise) {
+        changedItems.push({
+          id: snap.id,
+          name: item.name,
+          reason: "price_changed",
+          available: true,
+          archived: false,
+          expectedPricePaise: line.expectedPricePaise,
+          currentPrice: price,
+          currentPricePaise: pricePaise
+        });
+      }
+
+      totalPaise += pricePaise * line.qty;
       verifiedItems.push({
         id: snap.id,
         name: item.name,
         price,
-        qty,
+        pricePaise,
+        qty: line.qty,
         emoji: item.emoji || "🍽️"
       });
     }
 
-    const amountPaise = Math.round(totalAmount * 100);
+    if (changedItems.length > 0 || (hasExpectedTotal && expectedTotalPaise !== totalPaise)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Menu items or prices have changed. Please review your cart.",
+        {
+          code: "MENU_CHANGED",
+          changedItems,
+          serverTotalPaise: totalPaise,
+          serverTotal: totalPaise / 100
+        }
+      );
+    }
+
+    const amountPaise = totalPaise;
+    const totalAmount = totalPaise / 100;
     if (amountPaise <= 0) {
       throw new HttpsError("invalid-argument", "Order total must be greater than zero.");
     }

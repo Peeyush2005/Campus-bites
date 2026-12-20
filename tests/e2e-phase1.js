@@ -53,9 +53,8 @@ async function callCallable(name, data, idToken = null) {
 
 test("Phase 1 E2E: student checkout, emulator payment, webhook idempotency, cancel refund, and hosting assets", async () => {
   const rootDir = path.join(__dirname, "..");
-  execFileSync("node", ["scripts/seed.js", "--force"], { cwd: rootDir, stdio: "pipe" });
+  execFileSync("node", ["scripts/seed.js", "--force", "--sample"], { cwd: rootDir, stdio: "pipe" });
 
-  // 1. Verify Hosting serves Phase 1 student assets without legacy client token/order generators
   for (const asset of ["student.html", "faculty.html", "manifest.webmanifest", "sw.js", "js/payment.js", "js/orders.js", "js/student.js"]) {
     const res = await fetch(`${HOSTING_URL}/${asset}`);
     assert.equal(res.status, 200, `Expected 200 for ${asset}`);
@@ -65,7 +64,6 @@ test("Phase 1 E2E: student checkout, emulator payment, webhook idempotency, canc
     assert.equal(text.includes("generateOrderId"), false, `${asset} must not contain generateOrderId`);
   }
 
-  // 2. Register student and refresh token for custom claims
   const signup = await authSignUp("p1.student@s.amity.edu", "Student@1234");
   const reg = await callCallable(
     "completeRegistration",
@@ -75,13 +73,12 @@ test("Phase 1 E2E: student checkout, emulator payment, webhook idempotency, canc
   assert.equal(reg.status, 200);
   const login = await authSignIn("p1.student@s.amity.edu", "Student@1234");
 
-  // 3. Create payment order (server computes price from menuItems)
   const createRes = await callCallable(
     "createPaymentOrder",
     {
-      vendorId: "vendor_1",
       timeSlot: "1:30 PM",
-      items: [{ id: "item_001", qty: 2 }]
+      expectedTotalPaise: 4000,
+      items: [{ id: "sample_item_001", qty: 2, expectedPricePaise: 2000 }]
     },
     login.idToken
   );
@@ -90,7 +87,6 @@ test("Phase 1 E2E: student checkout, emulator payment, webhook idempotency, canc
   assert.equal(orderData.emulatorMode, true);
   assert.ok(orderData.orderId);
 
-  // 4. Complete emulator test payment -> issues 1 token
   const payRes = await callCallable(
     "emulatorCompleteTestPayment",
     { orderId: orderData.orderId },
@@ -101,7 +97,6 @@ test("Phase 1 E2E: student checkout, emulator payment, webhook idempotency, canc
   assert.equal(confirmed.status, "pending");
   assert.match(confirmed.tokenCode, /^\d{6}$/);
 
-  // 5. Tampered webhook rejected (400); valid webhook is idempotent (200, alreadyConfirmed: true)
   const whBody = JSON.stringify({
     event: "payment.captured",
     payload: {
@@ -141,7 +136,6 @@ test("Phase 1 E2E: student checkout, emulator payment, webhook idempotency, canc
   assert.equal(whJson.alreadyConfirmed, true);
   assert.equal(whJson.tokenId, confirmed.tokenId);
 
-  // 6. Cancel order per refund policy -> refunds 100% and invalidates token
   const cancelRes = await callCallable(
     "cancelOrder",
     { orderId: orderData.orderId, reason: "E2E cancel" },

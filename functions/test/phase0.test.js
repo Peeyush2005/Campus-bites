@@ -17,13 +17,12 @@ const {
   setUserDisabled
 } = require("../src/staff");
 const { requireStaffOrOwner } = require("../src/audit");
-const { ROLES } = require("../src/constants");
+const { ROLES, RESTAURANT_ID } = require("../src/constants");
 
 const db = getFirestore();
 const auth = getAuth();
 
 async function clearAuthAndFirestore() {
-  // Clear Auth emulator users
   let nextPageToken;
   do {
     const list = await auth.listUsers(1000, nextPageToken);
@@ -33,7 +32,6 @@ async function clearAuthAndFirestore() {
     nextPageToken = list.pageToken;
   } while (nextPageToken);
 
-  // Clear Firestore collections used in tests
   const collections = ["users", "vendors", "auditLogs", "notifications", "config"];
   for (const col of collections) {
     const snap = await db.collection(col).get();
@@ -47,26 +45,20 @@ async function clearAuthAndFirestore() {
 
 test.beforeEach(async () => {
   await clearAuthAndFirestore();
-  await db.collection("vendors").doc("vendor_1").set({
-    vendorId: "vendor_1",
-    name: "Fano's Bakery",
-    isOpen: true
-  });
-  await db.collection("vendors").doc("vendor_2").set({
-    vendorId: "vendor_2",
-    name: "Kelvin Scale",
-    isOpen: true
+  await db.collection("vendors").doc(RESTAURANT_ID).set({
+    vendorId: RESTAURANT_ID,
+    name: "Kuksi",
+    isOpen: true,
+    categories: []
   });
 });
 
 test("completeRegistration enforces domain, ignores client role/coins, sets claims", async () => {
-  // Unauthenticated rejected
   await assert.rejects(
     () => completeRegistration.run({ data: {}, auth: null }),
     (err) => err.code === "unauthenticated"
   );
 
-  // Invalid domain rejected and Auth user cleaned up
   const badUser = await auth.createUser({
     email: "outsider@gmail.com",
     password: "Password@123"
@@ -81,7 +73,6 @@ test("completeRegistration enforces domain, ignores client role/coins, sets clai
   );
   await assert.rejects(() => auth.getUser(badUser.uid));
 
-  // Valid student email gets student role regardless of client payload
   const studentUser = await auth.createUser({
     email: "alice@s.amity.edu",
     password: "Password@123"
@@ -107,7 +98,6 @@ test("completeRegistration enforces domain, ignores client role/coins, sets clai
   assert.equal(updatedAuth.customClaims.role, ROLES.STUDENT);
   assert.equal(updatedAuth.customClaims.disabled, false);
 
-  // Valid faculty email gets faculty role
   const facultyUser = await auth.createUser({
     email: "prof@blr.amity.edu",
     password: "Password@123"
@@ -119,8 +109,7 @@ test("completeRegistration enforces domain, ignores client role/coins, sets clai
   assert.equal(facRes.profile.role, ROLES.FACULTY);
 });
 
-test("owner-only staff provisioning, permission updates, disable, and vendor isolation", async () => {
-  // Provision owner
+test("owner-only staff provisioning pinned to kuksi, permission updates, disable, and legacy vendor rejection", async () => {
   const ownerUser = await auth.createUser({
     email: "owner@kuksi.app",
     password: "Owner@1234"
@@ -138,8 +127,11 @@ test("owner-only staff provisioning, permission updates, disable, and vendor iso
     role: ROLES.OWNER,
     disabled: false
   });
+  const ownerAuth = {
+    uid: ownerUser.uid,
+    token: { email: "owner@kuksi.app", role: ROLES.OWNER, disabled: false }
+  };
 
-  // Provision student to test privilege rejection
   const studentUser = await auth.createUser({
     email: "bob@s.amity.edu",
     password: "Password@123"
@@ -157,7 +149,6 @@ test("owner-only staff provisioning, permission updates, disable, and vendor iso
           email: "staff1@kuksi.app",
           password: "Staff@1234",
           name: "Staff One",
-          vendorId: "vendor_1",
           permissions: { orders: true, menu: true, inventory: false }
         },
         auth: {
@@ -168,30 +159,42 @@ test("owner-only staff provisioning, permission updates, disable, and vendor iso
     (err) => err.code === "permission-denied"
   );
 
-  // Owner creates staff
+  // Non-kuksi vendorId rejected
+  await assert.rejects(
+    () =>
+      createStaffAccount.run({
+        data: {
+          email: "staffbad@kuksi.app",
+          password: "Staff@1234",
+          name: "Bad Staff",
+          vendorId: "other_outlet",
+          permissions: { orders: true, menu: true, inventory: false }
+        },
+        auth: ownerAuth
+      }),
+    (err) => err.code === "invalid-argument"
+  );
+
+  // Owner creates staff (omitted vendorId defaults to kuksi)
   const staffRes = await createStaffAccount.run({
     data: {
       email: "staff1@kuksi.app",
       password: "Staff@1234",
       name: "Staff One",
-      vendorId: "vendor_1",
       permissions: { orders: true, menu: false, inventory: true }
     },
-    auth: {
-      uid: ownerUser.uid,
-      token: { email: "owner@kuksi.app", role: ROLES.OWNER, disabled: false }
-    }
+    auth: ownerAuth
   });
 
   assert.equal(staffRes.role, ROLES.STAFF);
-  assert.equal(staffRes.vendorId, "vendor_1");
+  assert.equal(staffRes.vendorId, RESTAURANT_ID);
   assert.deepEqual(staffRes.permissions, { orders: true, menu: false, inventory: true });
 
   const staffAuth = await auth.getUser(staffRes.uid);
   assert.equal(staffAuth.customClaims.role, ROLES.STAFF);
-  assert.equal(staffAuth.customClaims.vendorId, "vendor_1");
+  assert.equal(staffAuth.customClaims.vendorId, RESTAURANT_ID);
 
-  // Staff vendor & permission checks
+  // Legacy-bound staff rejected by requireStaffOrOwner
   await assert.rejects(
     () =>
       requireStaffOrOwner(
@@ -200,18 +203,19 @@ test("owner-only staff provisioning, permission updates, disable, and vendor iso
             uid: staffRes.uid,
             token: {
               role: ROLES.STAFF,
-              vendorId: "vendor_1",
+              vendorId: "legacy_outlet",
               permissions: staffRes.permissions,
               disabled: false
             }
           }
         },
         "orders",
-        "vendor_2"
+        RESTAURANT_ID
       ),
     (err) => err.code === "permission-denied"
   );
 
+  // Missing permission rejected
   await assert.rejects(
     () =>
       requireStaffOrOwner(
@@ -220,14 +224,14 @@ test("owner-only staff provisioning, permission updates, disable, and vendor iso
             uid: staffRes.uid,
             token: {
               role: ROLES.STAFF,
-              vendorId: "vendor_1",
+              vendorId: RESTAURANT_ID,
               permissions: staffRes.permissions,
               disabled: false
             }
           }
         },
         "menu",
-        "vendor_1"
+        RESTAURANT_ID
       ),
     (err) => err.code === "permission-denied"
   );
@@ -238,20 +242,15 @@ test("owner-only staff provisioning, permission updates, disable, and vendor iso
       uid: staffRes.uid,
       permissions: { orders: true, menu: true, inventory: true }
     },
-    auth: {
-      uid: ownerUser.uid,
-      token: { email: "owner@kuksi.app", role: ROLES.OWNER, disabled: false }
-    }
+    auth: ownerAuth
   });
   assert.equal(updatedPerms.permissions.menu, true);
+  assert.equal(updatedPerms.vendorId, RESTAURANT_ID);
 
   // Owner disables student
   const disabledRes = await setUserDisabled.run({
     data: { uid: studentUser.uid, disabled: true, reason: "Policy violation" },
-    auth: {
-      uid: ownerUser.uid,
-      token: { email: "owner@kuksi.app", role: ROLES.OWNER, disabled: false }
-    }
+    auth: ownerAuth
   });
   assert.equal(disabledRes.disabled, true);
 
@@ -259,7 +258,6 @@ test("owner-only staff provisioning, permission updates, disable, and vendor iso
   assert.equal(disabledAuth.disabled, true);
   assert.equal(disabledAuth.customClaims.disabled, true);
 
-  // Disabled user cannot completeRegistration or pass guards
   await assert.rejects(
     () =>
       completeRegistration.run({
@@ -272,7 +270,6 @@ test("owner-only staff provisioning, permission updates, disable, and vendor iso
     (err) => err.code === "permission-denied"
   );
 
-  // Audit logs recorded
   const auditSnap = await db.collection("auditLogs").get();
   const actions = auditSnap.docs.map((d) => d.data().action);
   assert.ok(actions.includes("staff.created"));

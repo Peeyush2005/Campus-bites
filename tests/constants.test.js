@@ -10,7 +10,7 @@ const { buildAuditEntry } = require("../functions/src/audit");
 function loadClientConstants() {
   const filePath = path.join(__dirname, "..", "js", "constants.js");
   const code = fs.readFileSync(filePath, "utf8");
-  const wrapped = `${code}\n;({ APP_NAME, APP_VERSION, ROLES, ORDER_STATUS, ACTIVE_ORDER_STATUSES, ALLOWED_ORDER_TRANSITIONS, TOKEN_STATUS, INVENTORY_STATUS, INVENTORY_LEDGER_TYPES, INVENTORY_UNITS, STAFF_PERMISSIONS, FEATURES, DEFAULT_REFUND_POLICY, DEFAULT_ALLOWED_DOMAINS });`;
+  const wrapped = `${code}\n;({ APP_NAME, APP_VERSION, RESTAURANT_ID, RESTAURANT_NAME, ROLES, ORDER_STATUS, ACTIVE_ORDER_STATUSES, ALLOWED_ORDER_TRANSITIONS, TOKEN_STATUS, INVENTORY_STATUS, INVENTORY_LEDGER_TYPES, INVENTORY_UNITS, MENU_LIMITS, STAFF_PERMISSIONS, FEATURES, DEFAULT_REFUND_POLICY, DEFAULT_ALLOWED_DOMAINS });`;
   return vm.runInNewContext(wrapped, {});
 }
 
@@ -19,6 +19,8 @@ test("client js/constants.js matches server functions/src/constants.js", () => {
   const keys = [
     "APP_NAME",
     "APP_VERSION",
+    "RESTAURANT_ID",
+    "RESTAURANT_NAME",
     "ROLES",
     "ORDER_STATUS",
     "ACTIVE_ORDER_STATUSES",
@@ -27,6 +29,7 @@ test("client js/constants.js matches server functions/src/constants.js", () => {
     "INVENTORY_STATUS",
     "INVENTORY_LEDGER_TYPES",
     "INVENTORY_UNITS",
+    "MENU_LIMITS",
     "STAFF_PERMISSIONS",
     "FEATURES",
     "DEFAULT_REFUND_POLICY",
@@ -49,7 +52,7 @@ test("buildAuditEntry validates required fields and builds payload", () => {
     actorUid: "owner_1",
     actorRole: "owner",
     actorName: "Owner",
-    vendorId: "vendor_1",
+    vendorId: "kuksi",
     action: "staff.created",
     entity: "users",
     entityId: "staff_1",

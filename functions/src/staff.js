@@ -1,13 +1,14 @@
 // ============================================================
-//  Kuksi / CampusBites — functions/src/staff.js
-//  Owner-only staff provisioning, permissions, and user disable.
+//  Kuksi — functions/src/staff.js
+//  Owner-only staff provisioning (pinned to Kuksi),
+//  permissions updates, and user disable.
 // ============================================================
 
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
-const { ROLES, STAFF_PERMISSIONS } = require("./constants");
-const { requireRole, writeAuditLog } = require("./audit");
+const { ROLES, RESTAURANT_ID, STAFF_PERMISSIONS } = require("./constants");
+const { requireRole, resolvePinnedVendorId, writeAuditLog } = require("./audit");
 
 const PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+={}\[\]:;"'<>,.?/\\|~`]).{8,}$/;
 
@@ -25,7 +26,7 @@ const createStaffAccount = onCall(async (request) => {
   const email = typeof request.data?.email === "string" ? request.data.email.trim().toLowerCase() : "";
   const password = typeof request.data?.password === "string" ? request.data.password : "";
   const name = typeof request.data?.name === "string" ? request.data.name.trim().slice(0, 100) : "";
-  const vendorId = typeof request.data?.vendorId === "string" ? request.data.vendorId.trim() : "";
+  const vendorId = resolvePinnedVendorId(request.data?.vendorId);
   const permissions = normalizePermissions(request.data?.permissions);
 
   if (!email || !email.includes("@")) {
@@ -40,14 +41,11 @@ const createStaffAccount = onCall(async (request) => {
   if (!name) {
     throw new HttpsError("invalid-argument", "Staff name is required.");
   }
-  if (!vendorId) {
-    throw new HttpsError("invalid-argument", "vendorId is required.");
-  }
 
   const db = getFirestore();
   const vendorSnap = await db.collection("vendors").doc(vendorId).get();
   if (!vendorSnap.exists) {
-    throw new HttpsError("not-found", `Vendor '${vendorId}' does not exist.`);
+    throw new HttpsError("not-found", `Restaurant '${vendorId}' is not initialized.`);
   }
 
   const auth = getAuth();
@@ -128,6 +126,8 @@ const updateStaffPermissions = onCall(async (request) => {
     throw new HttpsError("invalid-argument", "Target staff uid is required.");
   }
 
+  const nextVendorId = resolvePinnedVendorId(request.data?.vendorId);
+
   const db = getFirestore();
   const targetRef = db.collection("users").doc(targetUid);
   const targetSnap = await targetRef.get();
@@ -141,15 +141,6 @@ const updateStaffPermissions = onCall(async (request) => {
   }
 
   const nextPermissions = normalizePermissions(request.data?.permissions);
-  let nextVendorId = target.vendorId;
-  if (typeof request.data?.vendorId === "string" && request.data.vendorId.trim()) {
-    const candidateVendor = request.data.vendorId.trim();
-    const vendorSnap = await db.collection("vendors").doc(candidateVendor).get();
-    if (!vendorSnap.exists) {
-      throw new HttpsError("not-found", `Vendor '${candidateVendor}' does not exist.`);
-    }
-    nextVendorId = candidateVendor;
-  }
 
   const auth = getAuth();
   await auth.setCustomUserClaims(targetUid, {
@@ -225,7 +216,7 @@ const setUserDisabled = onCall(async (request) => {
     actorUid: ctx.uid,
     actorRole: ctx.user.role,
     actorName: ctx.user.name || null,
-    vendorId: target.vendorId || null,
+    vendorId: target.vendorId || RESTAURANT_ID,
     action: disabled ? "user.disabled" : "user.enabled",
     entity: "users",
     entityId: targetUid,

@@ -23,7 +23,9 @@ service cloud.firestore {
     }
 
     function isStaffForVendor(vendorId) {
-      return isStaff() && request.auth.token.vendorId == vendorId;
+      return isStaff()
+        && request.auth.token.vendorId == 'kuksi'
+        && vendorId == 'kuksi';
     }
 
     function hasStaffPerm(perm) {

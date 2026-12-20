@@ -1,12 +1,14 @@
 // ============================================================
-//  CampusBites / Kuksi — js/constants.js
-//  Single source of truth for roles, order state machine,
-//  inventory units, feature flags, and defaults.
+//  Kuksi — js/constants.js
+//  Single source of truth for restaurant ID, roles, order state
+//  machine, inventory units, feature flags, and defaults.
 //  Mirrored in functions/src/constants.js (verified by tests).
 // ============================================================
 
-const APP_NAME = "CampusBites";
-const APP_VERSION = "2.0.0";
+const APP_NAME = "Kuksi";
+const APP_VERSION = "3.0.0";
+const RESTAURANT_ID = "kuksi";
+const RESTAURANT_NAME = "Kuksi";
 
 const ROLES = Object.freeze({
   STUDENT: "student",
@@ -99,6 +101,15 @@ const INVENTORY_UNITS = Object.freeze({
   ml: Object.freeze({ baseUnit: "ml", factor: 1, label: "ml" }),
   L: Object.freeze({ baseUnit: "ml", factor: 1000, label: "L" }),
   pcs: Object.freeze({ baseUnit: "pcs", factor: 1, label: "pcs" })
+});
+
+const MENU_LIMITS = Object.freeze({
+  MAX_NAME_LEN: 80,
+  MAX_DESC_LEN: 240,
+  MAX_CATEGORY_LEN: 60,
+  MAX_EMOJI_LEN: 8,
+  MAX_PRICE_INR: 50000,
+  MAX_PREP_MIN: 180
 });
 
 const STAFF_PERMISSIONS = Object.freeze(["orders", "menu", "inventory"]);

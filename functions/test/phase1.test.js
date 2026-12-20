@@ -27,7 +27,7 @@ const {
   computePaymentSignature,
   computeWebhookSignature
 } = require("../src/razorpayClient");
-const { ROLES, ORDER_STATUS, TOKEN_STATUS } = require("../src/constants");
+const { ROLES, RESTAURANT_ID, ORDER_STATUS, TOKEN_STATUS } = require("../src/constants");
 
 const db = getFirestore();
 const auth = getAuth();
@@ -117,7 +117,7 @@ async function createStudent(email, name = "Student") {
 }
 
 function makeMockRes() {
-  const res = {
+  return {
     statusCode: 200,
     body: null,
     status(code) {
@@ -129,49 +129,54 @@ function makeMockRes() {
       return this;
     }
   };
-  return res;
 }
 
 test.beforeEach(async () => {
   await clearAll();
   installRazorpayStub();
 
-  await db.collection("vendors").doc("vendor_1").set({
-    vendorId: "vendor_1",
-    name: "Fano's Bakery",
-    emoji: "🍰",
+  await db.collection("vendors").doc(RESTAURANT_ID).set({
+    vendorId: RESTAURANT_ID,
+    name: "Kuksi",
+    emoji: "🍽️",
     isOpen: true,
-    prepTimeMin: 10
-  });
-  await db.collection("vendors").doc("vendor_2").set({
-    vendorId: "vendor_2",
-    name: "Closed Outlet",
-    emoji: "🍦",
-    isOpen: false,
-    prepTimeMin: 10
+    prepTimeMin: 10,
+    categories: [
+      { id: "cat_1", name: "Snacks" },
+      { id: "cat_2", name: "Beverages" }
+    ]
   });
   await db.collection("menuItems").doc("item_001").set({
     id: "item_001",
-    vendorId: "vendor_1",
+    vendorId: RESTAURANT_ID,
     name: "Veg Puff",
+    category: "Snacks",
     price: 20,
     available: true,
+    archived: false,
+    sortOrder: 0,
     emoji: "🥐"
   });
   await db.collection("menuItems").doc("item_002").set({
     id: "item_002",
-    vendorId: "vendor_1",
+    vendorId: RESTAURANT_ID,
     name: "Cold Coffee",
+    category: "Beverages",
     price: 70,
     available: true,
+    archived: false,
+    sortOrder: 1,
     emoji: "☕"
   });
   await db.collection("menuItems").doc("item_oos").set({
     id: "item_oos",
-    vendorId: "vendor_1",
+    vendorId: RESTAURANT_ID,
     name: "Sold Out Cake",
+    category: "Snacks",
     price: 400,
     available: false,
+    archived: false,
+    sortOrder: 2,
     emoji: "🎂"
   });
 });
@@ -179,12 +184,10 @@ test.beforeEach(async () => {
 test("valid payment creates exactly one token, ignores client price, and credits coins server-side", async () => {
   const student = await createStudent("s1@s.amity.edu", "Alice");
 
-  // Client tries to pass tampered totalAmount=1 and coin payment
   await assert.rejects(
     () =>
       createPaymentOrder.run({
         data: {
-          vendorId: "vendor_1",
           timeSlot: "1:00 PM",
           paymentMethod: "coins",
           items: [{ id: "item_001", qty: 2 }]
@@ -196,7 +199,6 @@ test("valid payment creates exactly one token, ignores client price, and credits
 
   const orderRes = await createPaymentOrder.run({
     data: {
-      vendorId: "vendor_1",
       timeSlot: "1:00 PM",
       totalAmount: 1, // ignored by server
       items: [
@@ -211,9 +213,9 @@ test("valid payment creates exactly one token, ignores client price, and credits
   assert.equal(orderRes.amountPaise, 11000);
   assert.ok(orderRes.razorpayOrderId.startsWith("order_rzp_"));
 
-  // Before payment confirmation: order is awaiting_payment and NO token exists
   const preOrder = (await db.collection("orders").doc(orderRes.orderId).get()).data();
   assert.equal(preOrder.status, ORDER_STATUS.AWAITING_PAYMENT);
+  assert.equal(preOrder.vendorId, RESTAURANT_ID);
   assert.equal(preOrder.pickupToken, null);
   assert.equal((await db.collection("tokens").get()).size, 0);
 
@@ -253,7 +255,7 @@ test("valid payment creates exactly one token, ignores client price, and credits
   assert.equal(tokenDoc.transactionRef, rzpPayId);
 
   const userDoc = (await db.collection("users").doc(student.uid).get()).data();
-  assert.equal(userDoc.coins, 11); // floor(110 / 10)
+  assert.equal(userDoc.coins, 11);
 });
 
 test("tampered signature, wrong amount, replayed payment id, and dismissed/failed payment never issue tokens", async () => {
@@ -261,14 +263,12 @@ test("tampered signature, wrong amount, replayed payment id, and dismissed/faile
 
   const order1 = await createPaymentOrder.run({
     data: {
-      vendorId: "vendor_1",
       timeSlot: "2:00 PM",
       items: [{ id: "item_001", qty: 1 }]
     },
     auth: student
   });
 
-  // 1. Tampered signature
   stubbedPayments.set("pay_tamper", {
     id: "pay_tamper",
     order_id: order1.razorpayOrderId,
@@ -291,12 +291,11 @@ test("tampered signature, wrong amount, replayed payment id, and dismissed/faile
   );
   assert.equal((await db.collection("tokens").get()).size, 0);
 
-  // 2. Wrong amount returned by gateway
   const wrongAmtPayId = "pay_wrong_amt";
   stubbedPayments.set(wrongAmtPayId, {
     id: wrongAmtPayId,
     order_id: order1.razorpayOrderId,
-    amount: 100, // ₹1 instead of ₹20
+    amount: 100,
     currency: "INR",
     status: "captured"
   });
@@ -320,7 +319,6 @@ test("tampered signature, wrong amount, replayed payment id, and dismissed/faile
   );
   assert.equal((await db.collection("tokens").get()).size, 0);
 
-  // 3. Confirm order1 legitimately, then try replaying its paymentId on order2
   const goodPayId = "pay_good_1";
   stubbedPayments.set(goodPayId, {
     id: goodPayId,
@@ -347,7 +345,6 @@ test("tampered signature, wrong amount, replayed payment id, and dismissed/faile
 
   const order2 = await createPaymentOrder.run({
     data: {
-      vendorId: "vendor_1",
       timeSlot: "2:30 PM",
       items: [{ id: "item_001", qty: 1 }]
     },
@@ -380,7 +377,6 @@ test("tampered signature, wrong amount, replayed payment id, and dismissed/faile
   );
   assert.equal((await db.collection("tokens").get()).size, 1);
 
-  // 4. Payment dismissed / failed -> payment_failed, no token
   const failRes = await markPaymentFailed.run({
     data: { orderId: order2.orderId, reason: "User dismissed checkout" },
     auth: student
@@ -392,10 +388,8 @@ test("tampered signature, wrong amount, replayed payment id, and dismissed/faile
 test("webhook-before-verify and verify-before-webhook are idempotent and never create two tokens", async () => {
   const student = await createStudent("s3@s.amity.edu", "Charlie");
 
-  // Case A: webhook arrives BEFORE verifyPayment
   const orderA = await createPaymentOrder.run({
     data: {
-      vendorId: "vendor_1",
       timeSlot: "3:00 PM",
       items: [{ id: "item_001", qty: 1 }]
     },
@@ -441,7 +435,6 @@ test("webhook-before-verify and verify-before-webhook are idempotent and never c
   assert.equal(resA.statusCode, 200);
   assert.equal(resA.body.alreadyConfirmed, false);
 
-  // Now client verifyPayment arrives
   const sigA = computePaymentSignature(
     orderA.razorpayOrderId,
     payA,
@@ -460,10 +453,8 @@ test("webhook-before-verify and verify-before-webhook are idempotent and never c
   assert.equal(verifyAfterWh.tokenId, resA.body.tokenId);
   assert.equal(verifyAfterWh.tokenCode, resA.body.tokenCode);
 
-  // Case B: verifyPayment arrives BEFORE webhook
   const orderB = await createPaymentOrder.run({
     data: {
-      vendorId: "vendor_1",
       timeSlot: "3:30 PM",
       items: [{ id: "item_002", qty: 1 }]
     },
@@ -524,52 +515,42 @@ test("webhook-before-verify and verify-before-webhook are idempotent and never c
   assert.equal(resB.body.alreadyConfirmed, true);
   assert.equal(resB.body.tokenId, verifyFirst.tokenId);
 
-  // Exactly 2 tokens total (1 per order)
   assert.equal((await db.collection("tokens").get()).size, 2);
 });
 
-test("sold-out item and closed vendor rejected; student cancel refunds per policy and invalidates token", async () => {
+test("sold-out item and closed restaurant rejected; student cancel refunds per policy and invalidates token", async () => {
   const student = await createStudent("s4@s.amity.edu", "Dana");
 
-  // Sold-out item rejected
+  // Sold-out item rejected with MENU_CHANGED
   await assert.rejects(
     () =>
       createPaymentOrder.run({
         data: {
-          vendorId: "vendor_1",
           timeSlot: "4:00 PM",
           items: [{ id: "item_oos", qty: 1 }]
         },
         auth: student
       }),
-    (err) => err.code === "failed-precondition"
+    (err) => err.code === "failed-precondition" && err.details?.code === "MENU_CHANGED"
   );
 
-  // Closed vendor rejected
-  await db.collection("menuItems").doc("item_v2").set({
-    id: "item_v2",
-    vendorId: "vendor_2",
-    name: "Sundae",
-    price: 90,
-    available: true
-  });
+  // Closed restaurant rejected
+  await db.collection("vendors").doc(RESTAURANT_ID).update({ isOpen: false });
   await assert.rejects(
     () =>
       createPaymentOrder.run({
         data: {
-          vendorId: "vendor_2",
           timeSlot: "4:00 PM",
-          items: [{ id: "item_v2", qty: 1 }]
+          items: [{ id: "item_001", qty: 1 }]
         },
         auth: student
       }),
     (err) => err.code === "failed-precondition"
   );
+  await db.collection("vendors").doc(RESTAURANT_ID).update({ isOpen: true });
 
-  // Place & confirm order, then cancel per refund policy (pending -> 100%)
   const orderRes = await createPaymentOrder.run({
     data: {
-      vendorId: "vendor_1",
       timeSlot: "4:30 PM",
       items: [{ id: "item_002", qty: 1 }]
     },

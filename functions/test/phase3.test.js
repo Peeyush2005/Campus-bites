@@ -23,7 +23,7 @@ const {
   markStockExhausted,
   recordStockCorrection
 } = require("../src/inventory");
-const { ROLES, INVENTORY_STATUS, INVENTORY_LEDGER_TYPES } = require("../src/constants");
+const { ROLES, RESTAURANT_ID, INVENTORY_STATUS, INVENTORY_LEDGER_TYPES } = require("../src/constants");
 
 const db = getFirestore();
 const auth = getAuth();
@@ -95,10 +95,9 @@ async function setupActors() {
 
   const staffInv = await createStaffAccount.run({
     data: {
-      email: "inv.v1@kuksi.app",
+      email: "inv@kuksi.app",
       password: "Staff@1234",
-      name: "Inv Staff V1",
-      vendorId: "vendor_1",
+      name: "Inv Staff",
       permissions: { orders: false, menu: false, inventory: true }
     },
     auth: ownerAuth
@@ -106,9 +105,9 @@ async function setupActors() {
   const staffInvAuth = {
     uid: staffInv.uid,
     token: {
-      email: "inv.v1@kuksi.app",
+      email: "inv@kuksi.app",
       role: ROLES.STAFF,
-      vendorId: "vendor_1",
+      vendorId: RESTAURANT_ID,
       permissions: staffInv.permissions,
       disabled: false
     }
@@ -116,10 +115,9 @@ async function setupActors() {
 
   const staffNoInv = await createStaffAccount.run({
     data: {
-      email: "noinv.v1@kuksi.app",
+      email: "noinv@kuksi.app",
       password: "Staff@1234",
-      name: "NoInv Staff V1",
-      vendorId: "vendor_1",
+      name: "NoInv Staff",
       permissions: { orders: true, menu: true, inventory: false }
     },
     auth: ownerAuth
@@ -127,31 +125,40 @@ async function setupActors() {
   const staffNoInvAuth = {
     uid: staffNoInv.uid,
     token: {
-      email: "noinv.v1@kuksi.app",
+      email: "noinv@kuksi.app",
       role: ROLES.STAFF,
-      vendorId: "vendor_1",
+      vendorId: RESTAURANT_ID,
       permissions: staffNoInv.permissions,
       disabled: false
     }
   };
 
-  const staffV2 = await createStaffAccount.run({
-    data: {
-      email: "inv.v2@kuksi.app",
-      password: "Staff@1234",
-      name: "Inv Staff V2",
-      vendorId: "vendor_2",
-      permissions: { orders: false, menu: false, inventory: true }
-    },
-    auth: ownerAuth
+  const legacyStaffUser = await auth.createUser({
+    email: "inv.legacy@kuksi.app",
+    password: "Staff@1234"
   });
-  const staffV2Auth = {
-    uid: staffV2.uid,
+  await auth.setCustomUserClaims(legacyStaffUser.uid, {
+    role: ROLES.STAFF,
+    vendorId: "legacy_outlet",
+    permissions: { orders: false, menu: false, inventory: true },
+    disabled: false
+  });
+  await db.collection("users").doc(legacyStaffUser.uid).set({
+    uid: legacyStaffUser.uid,
+    email: "inv.legacy@kuksi.app",
+    name: "Legacy Inv Staff",
+    role: ROLES.STAFF,
+    vendorId: "legacy_outlet",
+    permissions: { orders: false, menu: false, inventory: true },
+    disabled: false
+  });
+  const legacyStaffAuth = {
+    uid: legacyStaffUser.uid,
     token: {
-      email: "inv.v2@kuksi.app",
+      email: "inv.legacy@kuksi.app",
       role: ROLES.STAFF,
-      vendorId: "vendor_2",
-      permissions: staffV2.permissions,
+      vendorId: "legacy_outlet",
+      permissions: { orders: false, menu: false, inventory: true },
       disabled: false
     }
   };
@@ -169,19 +176,14 @@ async function setupActors() {
     token: { email: "stu@s.amity.edu", role: ROLES.STUDENT, disabled: false }
   };
 
-  return { ownerAuth, staffInvAuth, staffNoInvAuth, staffV2Auth, studentAuth };
+  return { ownerAuth, staffInvAuth, staffNoInvAuth, legacyStaffAuth, studentAuth };
 }
 
 test.beforeEach(async () => {
   await clearAll();
-  await db.collection("vendors").doc("vendor_1").set({
-    vendorId: "vendor_1",
-    name: "Fano's Bakery",
-    isOpen: true
-  });
-  await db.collection("vendors").doc("vendor_2").set({
-    vendorId: "vendor_2",
-    name: "Kelvin Scale",
+  await db.collection("vendors").doc(RESTAURANT_ID).set({
+    vendorId: RESTAURANT_ID,
+    name: "Kuksi",
     isOpen: true
   });
 });
@@ -203,10 +205,8 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
   const formatBaseQty = loadFormatBaseQty();
   const { staffInvAuth } = await setupActors();
 
-  // 1. Receive 1 kg Potato
   const rec = await recordStockReceived.run({
     data: {
-      vendorId: "vendor_1",
       name: "Potato",
       qty: 1,
       unit: "kg",
@@ -218,7 +218,6 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
   assert.equal(rec.baseUnit, "g");
   assert.equal(rec.status, INVENTORY_STATUS.ACTIVE);
 
-  // 2. Consume 250 g -> 750 g remaining and displays as "750 g"
   const con1 = await recordStockConsumed.run({
     data: { itemId: rec.itemId, qty: 250, unit: "g", note: "Prep batch 1" },
     auth: staffInvAuth
@@ -226,7 +225,6 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
   assert.equal(con1.currentQty, 750);
   assert.equal(formatBaseQty(con1.currentQty, con1.baseUnit), "750 g");
 
-  // 3. Consumption above remaining rejected
   await assert.rejects(
     () =>
       recordStockConsumed.run({
@@ -236,13 +234,11 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
     (err) => err.code === "failed-precondition"
   );
 
-  // 4. Exhaust at > 0 rejected
   await assert.rejects(
     () => markStockExhausted.run({ data: { itemId: rec.itemId }, auth: staffInvAuth }),
     (err) => err.code === "failed-precondition"
   );
 
-  // 5. Consume remaining 750 g -> 0 g, then exhaust accepted
   const con2 = await recordStockConsumed.run({
     data: { itemId: rec.itemId, qty: 750, unit: "g" },
     auth: staffInvAuth
@@ -255,17 +251,15 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
   });
   assert.equal(exh.status, INVENTORY_STATUS.EXHAUSTED);
 
-  // 6. Exhausting never removes any receipt or ledger entry
   const ledgerBeforeCorr = await db
     .collection("inventoryLedger")
     .where("itemId", "==", rec.itemId)
     .get();
-  assert.equal(ledgerBeforeCorr.size, 4); // received + consumed + consumed + exhausted
+  assert.equal(ledgerBeforeCorr.size, 4);
   const origReceiptSnap = await db.collection("inventoryLedger").doc(rec.entryId).get();
   assert.equal(origReceiptSnap.exists, true);
   assert.equal(origReceiptSnap.data().qtyBase, 1000);
 
-  // 7. Correction requires reason, keeps original entry untouched, links via correctsEntryId, and reactivates item
   await assert.rejects(
     () =>
       recordStockCorrection.run({
@@ -295,18 +289,15 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
   assert.equal(corr.status, INVENTORY_STATUS.ACTIVE);
   assert.equal(corr.correctsEntryId, con2.entryId);
 
-  // Original entry is completely unchanged
   const origCon2After = (await db.collection("inventoryLedger").doc(con2.entryId).get()).data();
   assert.equal(origCon2After.qtyBase, 750);
   assert.equal(origCon2After.type, INVENTORY_LEDGER_TYPES.CONSUMED);
 
-  // Correction entry links to original
   const corrEntry = (await db.collection("inventoryLedger").doc(corr.entryId).get()).data();
   assert.equal(corrEntry.type, INVENTORY_LEDGER_TYPES.CORRECTION);
   assert.equal(corrEntry.correctsEntryId, con2.entryId);
   assert.equal(corrEntry.note, "Over-reported consumption by 100 g");
 
-  // Correction of an exhausted status marker rejected
   await assert.rejects(
     () =>
       recordStockCorrection.run({
@@ -322,7 +313,6 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
     (err) => err.code === "invalid-argument"
   );
 
-  // Correction driving stock negative rejected
   await assert.rejects(
     () =>
       recordStockCorrection.run({
@@ -339,15 +329,14 @@ test("1000 g in, 250 g out -> 750 g remaining & displays as 750 g; exhaust rules
   );
 });
 
-test("concurrent consumptions cannot drive stock negative; permissions and vendor isolation enforced", async () => {
-  const { staffInvAuth, staffNoInvAuth, staffV2Auth, studentAuth } = await setupActors();
+test("concurrent consumptions cannot drive stock negative; permissions and legacy vendor rejection enforced", async () => {
+  const { staffInvAuth, staffNoInvAuth, legacyStaffAuth, studentAuth } = await setupActors();
 
   const rec = await recordStockReceived.run({
-    data: { vendorId: "vendor_1", name: "Milk", qty: 500, unit: "ml" },
+    data: { name: "Milk", qty: 500, unit: "ml" },
     auth: staffInvAuth
   });
 
-  // Two concurrent 400 ml consumptions against 500 ml stock -> exactly ONE succeeds
   const results = await Promise.allSettled([
     recordStockConsumed.run({
       data: { itemId: rec.itemId, qty: 400, unit: "ml" },
@@ -368,31 +357,37 @@ test("concurrent consumptions cannot drive stock negative; permissions and vendo
   const itemAfter = (await db.collection("inventoryItems").doc(rec.itemId).get()).data();
   assert.equal(itemAfter.currentQty, 100);
 
-  // Staff without inventory permission rejected
   await assert.rejects(
     () =>
       recordStockReceived.run({
-        data: { vendorId: "vendor_1", name: "Sugar", qty: 1, unit: "kg" },
+        data: { name: "Sugar", qty: 1, unit: "kg" },
         auth: staffNoInvAuth
       }),
     (err) => err.code === "permission-denied"
   );
 
-  // Cross-vendor staff rejected
   await assert.rejects(
     () =>
       recordStockConsumed.run({
         data: { itemId: rec.itemId, qty: 50, unit: "ml" },
-        auth: staffV2Auth
+        auth: legacyStaffAuth
       }),
     (err) => err.code === "permission-denied"
   );
 
-  // Student rejected
   await assert.rejects(
     () =>
       recordStockReceived.run({
-        data: { vendorId: "vendor_1", name: "Sugar", qty: 1, unit: "kg" },
+        data: { vendorId: "legacy_outlet", name: "Sugar", qty: 1, unit: "kg" },
+        auth: staffInvAuth
+      }),
+    (err) => err.code === "invalid-argument"
+  );
+
+  await assert.rejects(
+    () =>
+      recordStockReceived.run({
+        data: { name: "Sugar", qty: 1, unit: "kg" },
         auth: studentAuth
       }),
     (err) => err.code === "permission-denied"

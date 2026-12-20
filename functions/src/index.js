@@ -1,5 +1,5 @@
 // ============================================================
-//  Kuksi / CampusBites — functions/src/index.js
+//  Kuksi — functions/src/index.js
 //  Cloud Functions entry point.
 // ============================================================
 
@@ -36,7 +36,11 @@ const {
 const {
   staffToggleMenuAvailability,
   staffUpsertMenuItem,
-  staffDeleteMenuItem
+  archiveMenuItem,
+  restoreMenuItem,
+  reorderMenuItems,
+  manageMenuCategory,
+  getPublicMenuPreview
 } = require("./menu");
 const {
   recordStockReceived,
@@ -63,7 +67,11 @@ exports.completeOrder = completeOrder;
 exports.staffToggleVendorOpen = staffToggleVendorOpen;
 exports.staffToggleMenuAvailability = staffToggleMenuAvailability;
 exports.staffUpsertMenuItem = staffUpsertMenuItem;
-exports.staffDeleteMenuItem = staffDeleteMenuItem;
+exports.archiveMenuItem = archiveMenuItem;
+exports.restoreMenuItem = restoreMenuItem;
+exports.reorderMenuItems = reorderMenuItems;
+exports.manageMenuCategory = manageMenuCategory;
+exports.getPublicMenuPreview = getPublicMenuPreview;
 exports.recordStockReceived = recordStockReceived;
 exports.recordStockConsumed = recordStockConsumed;
 exports.markStockExhausted = markStockExhausted;

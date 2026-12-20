@@ -1,0 +1,34 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isEnabled() {
+      return request.auth != null && request.auth.token.disabled != true;
+    }
+
+    function isOwner() {
+      return isEnabled() && request.auth.token.role == 'owner';
+    }
+
+    function isKuksiMenuStaff() {
+      return isEnabled()
+        && request.auth.token.role == 'staff'
+        && request.auth.token.vendorId == 'kuksi'
+        && request.auth.token.permissions is map
+        && request.auth.token.permissions.menu == true;
+    }
+
+    // Menu item photos: readable for menu display; writable only by owner or Kuksi menu staff (images <= 5 MB)
+    match /menuItems/{itemId}/{fileName} {
+      allow read: if true;
+      allow write: if (isOwner() || isKuksiMenuStaff())
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

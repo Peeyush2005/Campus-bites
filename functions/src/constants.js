@@ -1,10 +1,12 @@
 // ============================================================
-//  Kuksi / CampusBites — functions/src/constants.js
+//  Kuksi — functions/src/constants.js
 //  Server-side mirror of js/constants.js (verified by tests).
 // ============================================================
 
-const APP_NAME = "CampusBites";
-const APP_VERSION = "2.0.0";
+const APP_NAME = "Kuksi";
+const APP_VERSION = "3.0.0";
+const RESTAURANT_ID = "kuksi";
+const RESTAURANT_NAME = "Kuksi";
 
 const ROLES = Object.freeze({
   STUDENT: "student",
@@ -99,6 +101,15 @@ const INVENTORY_UNITS = Object.freeze({
   pcs: Object.freeze({ baseUnit: "pcs", factor: 1, label: "pcs" })
 });
 
+const MENU_LIMITS = Object.freeze({
+  MAX_NAME_LEN: 80,
+  MAX_DESC_LEN: 240,
+  MAX_CATEGORY_LEN: 60,
+  MAX_EMOJI_LEN: 8,
+  MAX_PRICE_INR: 50000,
+  MAX_PREP_MIN: 180
+});
+
 const STAFF_PERMISSIONS = Object.freeze(["orders", "menu", "inventory"]);
 
 const FEATURES = Object.freeze({
@@ -140,6 +151,8 @@ const DEFAULT_ALLOWED_DOMAINS = Object.freeze({
 module.exports = {
   APP_NAME,
   APP_VERSION,
+  RESTAURANT_ID,
+  RESTAURANT_NAME,
   ROLES,
   ORDER_STATUS,
   ACTIVE_ORDER_STATUSES,
@@ -148,6 +161,7 @@ module.exports = {
   INVENTORY_STATUS,
   INVENTORY_LEDGER_TYPES,
   INVENTORY_UNITS,
+  MENU_LIMITS,
   STAFF_PERMISSIONS,
   FEATURES,
   DEFAULT_REFUND_POLICY,

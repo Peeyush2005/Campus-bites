@@ -1,17 +1,23 @@
 #!/usr/bin/env node
 // ============================================================
-//  Kuksi / CampusBites — scripts/seed.js
-//  Seeds vendors, menuItems, and config docs via Admin SDK.
+//  Kuksi — scripts/seed.js
+//  Seeds config/* and vendors/kuksi ONLY (no menu items in prod).
+//  Pass --sample (emulator-only) to load clearly labelled SAMPLE items.
 //  Usage:
-//    FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node scripts/seed.js
-//    node scripts/seed.js --force   (overwrites existing docs)
+//    FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node scripts/seed.js --sample
+//    node scripts/seed.js [--force]
 // ============================================================
 
 const { initializeApp, getApps } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
-const { VENDORS, MENU_ITEMS } = require("./seed-data");
+const {
+  RESTAURANT_DOC,
+  SAMPLE_CATEGORIES,
+  SAMPLE_MENU_ITEMS
+} = require("./seed-data");
 const {
   APP_NAME,
+  RESTAURANT_ID,
   FEATURES,
   DEFAULT_REFUND_POLICY,
   DEFAULT_ALLOWED_DOMAINS
@@ -19,6 +25,12 @@ const {
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT || "campus-bites-492e5";
 const FORCE = process.argv.includes("--force");
+const WITH_SAMPLE = process.argv.includes("--sample");
+
+if (WITH_SAMPLE && !process.env.FIRESTORE_EMULATOR_HOST) {
+  console.error("Refusing to seed --sample data outside the Firestore Emulator (FIRESTORE_EMULATOR_HOST is not set).");
+  process.exit(1);
+}
 
 if (!getApps().length) {
   initializeApp({ projectId: PROJECT_ID });
@@ -32,6 +44,7 @@ async function seed() {
   const configs = {
     app: {
       appName: APP_NAME,
+      restaurantId: RESTAURANT_ID,
       allowedDomains: DEFAULT_ALLOWED_DOMAINS,
       updatedAt: now
     },
@@ -56,43 +69,40 @@ async function seed() {
     }
   }
 
-  // 2. Vendors
-  for (const vendor of VENDORS) {
-    const ref = db.collection("vendors").doc(vendor.vendorId);
-    const snap = await ref.get();
-    if (!snap.exists || FORCE) {
-      await ref.set({ ...vendor, lastUpdated: now });
-      console.log(`Seeded vendor ${vendor.vendorId}`);
-    } else {
-      console.log(`Skipped existing vendor ${vendor.vendorId}`);
-    }
+  // 2. Single restaurant document: vendors/kuksi
+  const restaurantRef = db.collection("vendors").doc(RESTAURANT_ID);
+  const restaurantSnap = await restaurantRef.get();
+  const categories = WITH_SAMPLE ? SAMPLE_CATEGORIES : [];
+  if (!restaurantSnap.exists || FORCE) {
+    await restaurantRef.set({
+      ...RESTAURANT_DOC,
+      categories,
+      lastUpdated: now
+    });
+    console.log(`Seeded vendors/${RESTAURANT_ID}`);
+  } else {
+    console.log(`Skipped existing vendors/${RESTAURANT_ID}`);
   }
 
-  // 3. Menu items (batched in chunks of 400)
-  let createdCount = 0;
-  let skippedCount = 0;
-  const chunkSize = 400;
-  for (let i = 0; i < MENU_ITEMS.length; i += chunkSize) {
-    const chunk = MENU_ITEMS.slice(i, i + chunkSize);
+  // 3. Emulator-only sample menu items
+  if (WITH_SAMPLE) {
     const batch = db.batch();
-    let ops = 0;
-    for (const item of chunk) {
+    let written = 0;
+    for (const item of SAMPLE_MENU_ITEMS) {
       const ref = db.collection("menuItems").doc(item.id);
       const snap = await ref.get();
       if (!snap.exists || FORCE) {
         batch.set(ref, { ...item, createdAt: now, updatedAt: now });
-        ops++;
-        createdCount++;
-      } else {
-        skippedCount++;
+        written++;
       }
     }
-    if (ops > 0) {
+    if (written > 0) {
       await batch.commit();
     }
+    console.log(`Sample menu items complete: ${written} written (emulator only).`);
+  } else {
+    console.log("Production seed: 0 menu items created (owner builds menu in UI).");
   }
-
-  console.log(`Menu items complete: ${createdCount} written, ${skippedCount} skipped.`);
 }
 
 seed()

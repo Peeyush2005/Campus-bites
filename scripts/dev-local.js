@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // ============================================================
-//  Kuksi / CampusBites — scripts/dev-local.js
+//  Kuksi — scripts/dev-local.js
 //  Starts the Firebase Emulator Suite, waits for readiness,
-//  seeds vendors/menu/config, and provisions emulator-only
-//  Owner, Staff, and Student accounts for local testing.
+//  seeds Kuksi + emulator-only SAMPLE menu items, and provisions
+//  emulator-only Owner, Staff, and Student accounts.
 // ============================================================
 
 const { spawn, execFileSync } = require("node:child_process");
 const path = require("node:path");
+const { RESTAURANT_ID } = require("../functions/src/constants");
 
 const PROJECT_ID = "campus-bites-492e5";
 const ROOT_DIR = path.join(__dirname, "..");
@@ -24,8 +25,8 @@ const DEV_OWNER = {
 const DEV_STAFF = {
   email: process.env.DEV_STAFF_EMAIL || "staff@kuksi.app",
   password: process.env.DEV_STAFF_PASSWORD || "Staff@1234",
-  name: "Fano's Counter Staff",
-  vendorId: "vendor_1"
+  name: "Kuksi Counter Staff",
+  vendorId: RESTAURANT_ID
 };
 const DEV_STUDENT = {
   email: process.env.DEV_STUDENT_EMAIL || "student@s.amity.edu",
@@ -93,8 +94,8 @@ async function bootstrapEmulatorData() {
     })
   ]);
 
-  console.log("[dev-local] Seeding vendors, menu items, and config...");
-  execFileSync("node", ["scripts/seed.js"], { cwd: ROOT_DIR, env: emuEnv, stdio: "inherit" });
+  console.log("[dev-local] Seeding Kuksi restaurant, config, and emulator SAMPLE menu...");
+  execFileSync("node", ["scripts/seed.js", "--sample"], { cwd: ROOT_DIR, env: emuEnv, stdio: "inherit" });
 
   console.log("[dev-local] Provisioning emulator owner account...");
   execFileSync(
@@ -154,7 +155,7 @@ async function bootstrapEmulatorData() {
   }
 
   console.log("\n============================================================");
-  console.log("  Kuksi / CampusBites Local Emulator Suite Ready");
+  console.log("  Kuksi Local Emulator Suite Ready");
   console.log("============================================================");
   console.log(`  App Home:       ${HOSTING_URL}/index.html`);
   console.log(`  Student Login:  ${HOSTING_URL}/student-login.html`);
@@ -170,7 +171,7 @@ async function bootstrapEmulatorData() {
 
 const emuProc = spawn(
   "npx",
-  ["firebase", "emulators:start", "--only", "auth,firestore,functions,hosting", "--project", PROJECT_ID],
+  ["firebase", "emulators:start", "--only", "auth,firestore,functions,hosting,storage", "--project", PROJECT_ID],
   { cwd: ROOT_DIR, stdio: "inherit" }
 );
 

@@ -29,7 +29,7 @@ const {
   computePaymentSignature,
   computeWebhookSignature
 } = require("../functions/src/razorpayClient");
-const { ROLES, ORDER_STATUS } = require("../functions/src/constants");
+const { ROLES, RESTAURANT_ID, ORDER_STATUS } = require("../functions/src/constants");
 
 const adminDb = getFirestore();
 const adminAuth = getAuth();
@@ -86,28 +86,56 @@ test.beforeEach(async () => {
     nextPageToken = list.pageToken;
   } while (nextPageToken);
 
-  await adminDb.collection("vendors").doc("vendor_1").set({ vendorId: "vendor_1", name: "V1", isOpen: true });
-  await adminDb.collection("vendors").doc("vendor_2").set({ vendorId: "vendor_2", name: "V2", isOpen: true });
-  await adminDb.collection("menuItems").doc("item_1").set({ id: "item_1", vendorId: "vendor_1", name: "Puff", price: 20, available: true });
+  await adminDb.collection("vendors").doc(RESTAURANT_ID).set({
+    vendorId: RESTAURANT_ID,
+    name: "Kuksi",
+    isOpen: true,
+    categories: [{ id: "cat_1", name: "Snacks" }]
+  });
+  await adminDb.collection("menuItems").doc("item_1").set({
+    id: "item_1",
+    vendorId: RESTAURANT_ID,
+    name: "Puff",
+    category: "Snacks",
+    price: 20,
+    available: true,
+    archived: false,
+    sortOrder: 0
+  });
 });
 
-test("OWASP Security Abuse Pass: role escalation, IDOR, replay, tamper, and immutability", async () => {
+test("OWASP Security Abuse Pass: role escalation, IDOR, legacy vendor rejection, replay, tamper, and immutability", async () => {
   const ownerRec = await adminAuth.createUser({ email: "owner@kuksi.app", password: "Owner@1234" });
   await adminAuth.setCustomUserClaims(ownerRec.uid, { role: ROLES.OWNER, disabled: false });
   await adminDb.collection("users").doc(ownerRec.uid).set({ uid: ownerRec.uid, email: "owner@kuksi.app", role: ROLES.OWNER, disabled: false });
   const ownerAuth = { uid: ownerRec.uid, token: { email: "owner@kuksi.app", role: ROLES.OWNER, disabled: false } };
 
   const staff1 = await createStaffAccount.run({
-    data: { email: "s1@kuksi.app", password: "Staff@1234", name: "S1", vendorId: "vendor_1", permissions: { orders: true, menu: true, inventory: true } },
+    data: { email: "s1@kuksi.app", password: "Staff@1234", name: "S1", permissions: { orders: true, menu: true, inventory: true } },
     auth: ownerAuth
   });
-  const staff1Auth = { uid: staff1.uid, token: { role: ROLES.STAFF, vendorId: "vendor_1", permissions: staff1.permissions, disabled: false } };
+  const staff1Auth = { uid: staff1.uid, token: { role: ROLES.STAFF, vendorId: RESTAURANT_ID, permissions: staff1.permissions, disabled: false } };
 
-  const staff2 = await createStaffAccount.run({
-    data: { email: "s2@kuksi.app", password: "Staff@1234", name: "S2", vendorId: "vendor_2", permissions: { orders: true, menu: true, inventory: true } },
-    auth: ownerAuth
+  // Legacy staff bound to another outlet cannot access Kuksi
+  const legacyStaffRec = await adminAuth.createUser({ email: "legacy@kuksi.app", password: "Staff@1234" });
+  await adminAuth.setCustomUserClaims(legacyStaffRec.uid, {
+    role: ROLES.STAFF,
+    vendorId: "legacy_outlet",
+    permissions: { orders: true, menu: true, inventory: true },
+    disabled: false
   });
-  const staff2Auth = { uid: staff2.uid, token: { role: ROLES.STAFF, vendorId: "vendor_2", permissions: staff2.permissions, disabled: false } };
+  await adminDb.collection("users").doc(legacyStaffRec.uid).set({
+    uid: legacyStaffRec.uid,
+    email: "legacy@kuksi.app",
+    role: ROLES.STAFF,
+    vendorId: "legacy_outlet",
+    permissions: { orders: true, menu: true, inventory: true },
+    disabled: false
+  });
+  const legacyStaffAuth = {
+    uid: legacyStaffRec.uid,
+    token: { role: ROLES.STAFF, vendorId: "legacy_outlet", permissions: { orders: true, menu: true, inventory: true }, disabled: false }
+  };
 
   const stuARec = await adminAuth.createUser({ email: "a@s.amity.edu", password: "Password@123" });
   await completeRegistration.run({
@@ -124,7 +152,7 @@ test("OWASP Security Abuse Pass: role escalation, IDOR, replay, tamper, and immu
   const stuBAuth = { uid: stuBRec.uid, token: { email: "b@s.amity.edu", role: ROLES.STUDENT, disabled: false } };
 
   const ordA = await createPaymentOrder.run({
-    data: { vendorId: "vendor_1", timeSlot: "1:00 PM", totalAmount: 1, items: [{ id: "item_1", qty: 2, price: 1 }] },
+    data: { timeSlot: "1:00 PM", totalAmount: 1, items: [{ id: "item_1", qty: 2, price: 1 }] },
     auth: stuAAuth
   });
   assert.equal(ordA.amount, 40);
@@ -142,12 +170,12 @@ test("OWASP Security Abuse Pass: role escalation, IDOR, replay, tamper, and immu
   await assertFails(stuADb.collection("users").doc(stuARec.uid).update({ role: "owner" }));
   await assertFails(stuADb.collection("users").doc(stuARec.uid).update({ coins: 99999 }));
   await assertFails(stuADb.collection("users").doc(stuARec.uid).update({ permissions: { orders: true } }));
-  await assert.rejects(() => createStaffAccount.run({ data: { email: "x@kuksi.app", password: "Staff@1234", name: "X", vendorId: "vendor_1" }, auth: stuAAuth }), (e) => e.code === "permission-denied");
+  await assert.rejects(() => createStaffAccount.run({ data: { email: "x@kuksi.app", password: "Staff@1234", name: "X" }, auth: stuAAuth }), (e) => e.code === "permission-denied");
   await assert.rejects(() => updateStaffPermissions.run({ data: { uid: staff1.uid, permissions: { orders: false } }, auth: staff1Auth }), (e) => e.code === "permission-denied");
   await assert.rejects(() => setUserDisabled.run({ data: { uid: stuARec.uid, disabled: true }, auth: staff1Auth }), (e) => e.code === "permission-denied");
   await assert.rejects(() => issueRefund.run({ data: { orderId: ordA.orderId }, auth: staff1Auth }), (e) => e.code === "permission-denied");
 
-  // 2. IDOR Abuse
+  // 2. IDOR & Legacy Vendor Abuse
   const stuBDb = testEnv.authenticatedContext(stuBRec.uid, { role: "student", disabled: false }).firestore();
   await assertFails(stuBDb.collection("users").doc(stuARec.uid).get());
   await assertFails(stuBDb.collection("orders").doc(ordA.orderId).get());
@@ -156,15 +184,16 @@ test("OWASP Security Abuse Pass: role escalation, IDOR, replay, tamper, and immu
   await assert.rejects(() => cancelOrder.run({ data: { orderId: ordA.orderId }, auth: stuBAuth }), (e) => e.code === "permission-denied");
   await assert.rejects(() => verifyPayment.run({ data: { orderId: ordA.orderId, razorpayOrderId: ordA.razorpayOrderId, razorpayPaymentId: payA, razorpaySignature: sigA }, auth: stuBAuth }), (e) => e.code === "permission-denied");
 
-  const staff2Db = testEnv.authenticatedContext(staff2.uid, { role: "staff", vendorId: "vendor_2", permissions: { orders: true, menu: true, inventory: true }, disabled: false }).firestore();
-  await assertFails(staff2Db.collection("orders").doc(ordA.orderId).get());
-  await assertFails(staff2Db.collection("tokens").doc(confA.tokenId).get());
-  await assert.rejects(() => staffUpdateOrderStatus.run({ data: { orderId: ordA.orderId, newStatus: ORDER_STATUS.ACCEPTED }, auth: staff2Auth }), (e) => e.code === "permission-denied");
-  await assert.rejects(() => verifyCollectionToken.run({ data: { code: confA.tokenCode }, auth: staff2Auth }), (e) => e.code === "permission-denied");
+  const legacyDb = testEnv.authenticatedContext(legacyStaffRec.uid, { role: "staff", vendorId: "legacy_outlet", permissions: { orders: true, menu: true, inventory: true }, disabled: false }).firestore();
+  await assertFails(legacyDb.collection("orders").doc(ordA.orderId).get());
+  await assertFails(legacyDb.collection("tokens").doc(confA.tokenId).get());
+  await assert.rejects(() => staffUpdateOrderStatus.run({ data: { orderId: ordA.orderId, newStatus: ORDER_STATUS.ACCEPTED }, auth: legacyStaffAuth }), (e) => e.code === "permission-denied");
+  await assert.rejects(() => verifyCollectionToken.run({ data: { code: confA.tokenCode }, auth: legacyStaffAuth }), (e) => e.code === "permission-denied");
+  await assert.rejects(() => createPaymentOrder.run({ data: { vendorId: "legacy_outlet", timeSlot: "1:00 PM", items: [{ id: "item_1", qty: 1 }] }, auth: stuAAuth }), (e) => e.code === "invalid-argument");
 
   // 3. Replay & Tamper Abuse
   const ordB = await createPaymentOrder.run({
-    data: { vendorId: "vendor_1", timeSlot: "2:00 PM", items: [{ id: "item_1", qty: 2 }] },
+    data: { timeSlot: "2:00 PM", items: [{ id: "item_1", qty: 2 }] },
     auth: stuBAuth
   });
   stubPayments.set(payA, { id: payA, order_id: ordB.razorpayOrderId, amount: 4000, currency: "INR", status: "captured" });

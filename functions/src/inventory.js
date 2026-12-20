@@ -12,12 +12,13 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const {
   ROLES,
+  RESTAURANT_ID,
   INVENTORY_STATUS,
   INVENTORY_LEDGER_TYPES,
   INVENTORY_UNITS,
   FEATURES
 } = require("./constants");
-const { requireStaffOrOwner, writeAuditLog } = require("./audit");
+const { requireStaffOrOwner, resolvePinnedVendorId, writeAuditLog } = require("./audit");
 
 function toBaseUnits(qty, unit, { allowNegative = false } = {}) {
   const unitSpec = INVENTORY_UNITS[unit];
@@ -65,20 +66,14 @@ async function getFeaturesConfig(db) {
 }
 
 const recordStockReceived = onCall(async (request) => {
-  const requestedVendorId =
-    typeof request.data?.vendorId === "string" ? request.data.vendorId.trim() : "";
+  const targetVendorId = resolvePinnedVendorId(request.data?.vendorId);
   const itemId = typeof request.data?.itemId === "string" ? request.data.itemId.trim() : "";
   const rawName = typeof request.data?.name === "string" ? request.data.name.trim().slice(0, 100) : "";
   const unit = typeof request.data?.unit === "string" ? request.data.unit.trim() : "";
   const note = typeof request.data?.note === "string" ? request.data.note.trim().slice(0, 200) : "";
 
-  const ctx = await requireStaffOrOwner(request, "inventory", requestedVendorId || null);
-  const targetVendorId =
-    ctx.user.role === ROLES.STAFF ? ctx.user.vendorId : requestedVendorId;
+  const ctx = await requireStaffOrOwner(request, "inventory", targetVendorId);
 
-  if (!targetVendorId) {
-    throw new HttpsError("invalid-argument", "vendorId is required.");
-  }
   if (!itemId && !rawName) {
     throw new HttpsError("invalid-argument", "Material name or itemId is required.");
   }

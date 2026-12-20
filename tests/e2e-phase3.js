@@ -56,14 +56,12 @@ test("Phase 3 E2E: inventory receive, consume, exhaust, traceable correction, an
     { cwd: rootDir, stdio: "pipe" }
   );
 
-  // 1. Verify Hosting serves updated admin.html & js/admin.js with Inventory UI
   const adminHtml = await (await fetch(`${HOSTING_URL}/admin.html`)).text();
   assert.ok(adminHtml.includes('data-route="inventory"'));
   const adminJs = await (await fetch(`${HOSTING_URL}/js/admin.js`)).text();
   assert.ok(adminJs.includes("recordStockReceived"));
   assert.ok(adminJs.includes("recordStockCorrection"));
 
-  // 2. Owner creates inventory staff and non-inventory staff
   const ownerLogin = await authSignIn("owner@kuksi.app", "Owner@1234");
   await callCallable(
     "createStaffAccount",
@@ -71,7 +69,6 @@ test("Phase 3 E2E: inventory receive, consume, exhaust, traceable correction, an
       email: "p3.inv@kuksi.app",
       password: "Staff@1234",
       name: "P3 Inv Staff",
-      vendorId: "vendor_1",
       permissions: { orders: false, menu: false, inventory: true }
     },
     ownerLogin.idToken
@@ -82,7 +79,6 @@ test("Phase 3 E2E: inventory receive, consume, exhaust, traceable correction, an
       email: "p3.noinv@kuksi.app",
       password: "Staff@1234",
       name: "P3 NoInv Staff",
-      vendorId: "vendor_1",
       permissions: { orders: true, menu: true, inventory: false }
     },
     ownerLogin.idToken
@@ -91,18 +87,16 @@ test("Phase 3 E2E: inventory receive, consume, exhaust, traceable correction, an
   const invLogin = await authSignIn("p3.inv@kuksi.app", "Staff@1234");
   const noInvLogin = await authSignIn("p3.noinv@kuksi.app", "Staff@1234");
 
-  // 3. Non-inventory staff rejected (403)
   const denied = await callCallable(
     "recordStockReceived",
-    { vendorId: "vendor_1", name: "Potato", qty: 1, unit: "kg" },
+    { name: "Potato", qty: 1, unit: "kg" },
     noInvLogin.idToken
   );
   assert.equal(denied.status, 403);
 
-  // 4. Receive 1 kg Potato -> consume 250 g -> 750 g remaining
   const rec = await callCallable(
     "recordStockReceived",
-    { vendorId: "vendor_1", name: "Potato", qty: 1, unit: "kg" },
+    { name: "Potato", qty: 1, unit: "kg" },
     invLogin.idToken
   );
   assert.equal(rec.status, 200);
@@ -117,7 +111,6 @@ test("Phase 3 E2E: inventory receive, consume, exhaust, traceable correction, an
   assert.equal(con1.status, 200);
   assert.equal(con1.body.result.currentQty, 750);
 
-  // 5. Consume remaining 750 g -> mark exhausted -> receipts preserved
   const con2 = await callCallable(
     "recordStockConsumed",
     { itemId, qty: 750, unit: "g" },
@@ -130,7 +123,6 @@ test("Phase 3 E2E: inventory receive, consume, exhaust, traceable correction, an
   assert.equal(exh.status, 200);
   assert.equal(exh.body.result.status, "exhausted");
 
-  // 6. Traceable correction keeps original entry and links via correctsEntryId
   const corr = await callCallable(
     "recordStockCorrection",
     {

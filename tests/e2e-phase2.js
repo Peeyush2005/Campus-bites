@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 const { initializeApp, getApps } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
 
 const PROJECT_ID = "campus-bites-492e5";
@@ -15,6 +16,7 @@ if (!getApps().length) {
 }
 
 const db = getFirestore();
+const auth = getAuth();
 
 async function authSignUp(email, password) {
   const res = await fetch(`${AUTH_URL}/accounts:signUp?key=fake-key`, {
@@ -52,7 +54,7 @@ async function callCallable(name, data, idToken = null) {
 
 test("Phase 2 E2E: staff order pipeline, concurrent token verification, paper token, completion, and menu permissions", async () => {
   const rootDir = path.join(__dirname, "..");
-  execFileSync("node", ["scripts/seed.js", "--force"], { cwd: rootDir, stdio: "pipe" });
+  execFileSync("node", ["scripts/seed.js", "--force", "--sample"], { cwd: rootDir, stdio: "pipe" });
   execFileSync(
     "node",
     [
@@ -67,7 +69,6 @@ test("Phase 2 E2E: staff order pipeline, concurrent token verification, paper to
     { cwd: rootDir, stdio: "pipe" }
   );
 
-  // 1. Verify Hosting serves updated admin.html & js/admin.js without markPickedUp
   for (const asset of ["admin.html", "js/admin.js"]) {
     const res = await fetch(`${HOSTING_URL}/${asset}`);
     assert.equal(res.status, 200);
@@ -75,38 +76,40 @@ test("Phase 2 E2E: staff order pipeline, concurrent token verification, paper to
     assert.equal(text.includes("markPickedUp"), false, `${asset} must not contain markPickedUp`);
   }
 
-  // 2. Owner creates staff for vendor_1 and vendor_2
   const ownerLogin = await authSignIn("owner@kuksi.app", "Owner@1234");
   const createStaff1 = await callCallable(
     "createStaffAccount",
     {
       email: "p2.staff1@kuksi.app",
       password: "Staff@1234",
-      name: "Staff V1",
-      vendorId: "vendor_1",
+      name: "Kuksi Staff",
       permissions: { orders: true, menu: true, inventory: false }
     },
     ownerLogin.idToken
   );
   assert.equal(createStaff1.status, 200);
 
-  const createStaff2 = await callCallable(
-    "createStaffAccount",
-    {
-      email: "p2.staff2@kuksi.app",
-      password: "Staff@1234",
-      name: "Staff V2",
-      vendorId: "vendor_2",
-      permissions: { orders: true, menu: false, inventory: false }
-    },
-    ownerLogin.idToken
-  );
-  assert.equal(createStaff2.status, 200);
+  // Legacy-bound staff cannot touch Kuksi orders
+  const legacyRec = await auth.createUser({ email: "p2.legacy@kuksi.app", password: "Staff@1234" });
+  await auth.setCustomUserClaims(legacyRec.uid, {
+    role: "staff",
+    vendorId: "legacy_outlet",
+    permissions: { orders: true, menu: true, inventory: true },
+    disabled: false
+  });
+  await db.collection("users").doc(legacyRec.uid).set({
+    uid: legacyRec.uid,
+    email: "p2.legacy@kuksi.app",
+    name: "Legacy Staff",
+    role: "staff",
+    vendorId: "legacy_outlet",
+    permissions: { orders: true, menu: true, inventory: true },
+    disabled: false
+  });
 
   const staff1Login = await authSignIn("p2.staff1@kuksi.app", "Staff@1234");
-  const staff2Login = await authSignIn("p2.staff2@kuksi.app", "Staff@1234");
+  const legacyLogin = await authSignIn("p2.legacy@kuksi.app", "Staff@1234");
 
-  // 3. Student places & pays for order at vendor_1
   const stuSignup = await authSignUp("p2.student@s.amity.edu", "Student@1234");
   await callCallable(
     "completeRegistration",
@@ -117,7 +120,7 @@ test("Phase 2 E2E: staff order pipeline, concurrent token verification, paper to
 
   const orderRes = await callCallable(
     "createPaymentOrder",
-    { vendorId: "vendor_1", timeSlot: "2:00 PM", items: [{ id: "item_001", qty: 1 }] },
+    { timeSlot: "2:00 PM", items: [{ id: "sample_item_001", qty: 1 }] },
     stuLogin.idToken
   );
   assert.equal(orderRes.status, 200);
@@ -131,15 +134,13 @@ test("Phase 2 E2E: staff order pipeline, concurrent token verification, paper to
   assert.equal(payRes.status, 200);
   const { tokenCode, tokenId, qrPayload } = payRes.body.result;
 
-  // 4. Staff V2 cannot touch vendor_1 order
-  const crossVendor = await callCallable(
+  const legacyBlocked = await callCallable(
     "staffUpdateOrderStatus",
     { orderId, newStatus: "accepted" },
-    staff2Login.idToken
+    legacyLogin.idToken
   );
-  assert.equal(crossVendor.status, 403);
+  assert.equal(legacyBlocked.status, 403);
 
-  // 5. Staff V1 advances order pending -> accepted -> preparing -> ready
   for (const st of ["accepted", "preparing", "ready"]) {
     const step = await callCallable(
       "staffUpdateOrderStatus",
@@ -150,17 +151,15 @@ test("Phase 2 E2E: staff order pipeline, concurrent token verification, paper to
     assert.equal(step.body.result.status, st);
   }
 
-  // 6. Concurrent token verification -> exactly 1 succeeds and issues Paper Token #1
   const [v1, v2] = await Promise.all([
-    callCallable("verifyCollectionToken", { code: tokenCode, vendorId: "vendor_1" }, staff1Login.idToken),
-    callCallable("verifyCollectionToken", { scannedPayload: qrPayload, vendorId: "vendor_1" }, staff1Login.idToken)
+    callCallable("verifyCollectionToken", { code: tokenCode }, staff1Login.idToken),
+    callCallable("verifyCollectionToken", { scannedPayload: qrPayload }, staff1Login.idToken)
   ]);
   const statuses = [v1.status, v2.status].sort();
   assert.deepEqual(statuses, [200, 400]);
   const okVerify = v1.status === 200 ? v1 : v2;
   assert.equal(okVerify.body.result.paperTokenNumber, 1);
 
-  // 7. Staff V1 completes order -> token becomes used and cannot be verified again
   const compRes = await callCallable("completeOrder", { orderId }, staff1Login.idToken);
   assert.equal(compRes.status, 200);
   assert.equal(compRes.body.result.status, "completed");
@@ -170,22 +169,38 @@ test("Phase 2 E2E: staff order pipeline, concurrent token verification, paper to
 
   const reuseRes = await callCallable(
     "verifyCollectionToken",
-    { code: tokenCode, vendorId: "vendor_1" },
+    { code: tokenCode },
     staff1Login.idToken
   );
   assert.equal(reuseRes.status, 400);
 
-  // 8. Staff V1 cannot edit price; Owner can
+  const itemSnap = await db.collection("menuItems").doc("sample_item_001").get();
+  const expectedUpdatedAt = itemSnap.data().updatedAt;
+
   const staffPriceEdit = await callCallable(
     "staffUpsertMenuItem",
-    { itemId: "item_001", name: "Veg Puff", category: "Puffs", price: 99, available: true },
+    {
+      itemId: "sample_item_001",
+      name: "SAMPLE – Veg Puff",
+      category: "SAMPLE – Snacks",
+      price: 99,
+      available: true,
+      expectedUpdatedAt
+    },
     staff1Login.idToken
   );
   assert.equal(staffPriceEdit.status, 403);
 
   const ownerPriceEdit = await callCallable(
     "staffUpsertMenuItem",
-    { itemId: "item_001", name: "Veg Puff", category: "Puffs", price: 25, available: true },
+    {
+      itemId: "sample_item_001",
+      name: "SAMPLE – Veg Puff",
+      category: "SAMPLE – Snacks",
+      price: 25,
+      available: true,
+      expectedUpdatedAt
+    },
     ownerLogin.idToken
   );
   assert.equal(ownerPriceEdit.status, 200);

@@ -8,11 +8,12 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore } = require("firebase-admin/firestore");
 const {
   ROLES,
+  RESTAURANT_ID,
   ORDER_STATUS,
   ALLOWED_ORDER_TRANSITIONS,
   TOKEN_STATUS
 } = require("./constants");
-const { requireStaffOrOwner, writeAuditLog } = require("./audit");
+const { requireStaffOrOwner, resolvePinnedVendorId, writeAuditLog } = require("./audit");
 const { RAZORPAY_KEY_SECRET } = require("./razorpayClient");
 const { processOrderRefund } = require("./refunds");
 
@@ -200,11 +201,13 @@ const verifyCollectionToken = onCall(async (request) => {
     code: request.data?.code,
     scannedPayload: request.data?.scannedPayload
   });
-  const requestedVendorId =
-    typeof request.data?.vendorId === "string" ? request.data.vendorId.trim() : parsed.vendorId;
+  const pinnedVendorId = resolvePinnedVendorId(request.data?.vendorId);
+  if (parsed.vendorId && parsed.vendorId !== RESTAURANT_ID) {
+    throw new HttpsError("invalid-argument", `QR payload belongs to unsupported outlet '${parsed.vendorId}'.`);
+  }
 
-  const ctx = await requireStaffOrOwner(request, "orders", requestedVendorId || null);
-  const staffVendorId = ctx.user.role === ROLES.STAFF ? ctx.user.vendorId : requestedVendorId || null;
+  const ctx = await requireStaffOrOwner(request, "orders", pinnedVendorId);
+  const staffVendorId = RESTAURANT_ID;
 
   const db = getFirestore();
   const now = new Date().toISOString();
@@ -242,11 +245,8 @@ const verifyCollectionToken = onCall(async (request) => {
 
     const token = tokenSnap.data();
 
-    if (ctx.user.role === ROLES.STAFF && token.vendorId !== ctx.user.vendorId) {
-      throw new HttpsError("permission-denied", "This token belongs to a different vendor.");
-    }
-    if (requestedVendorId && token.vendorId !== requestedVendorId) {
-      throw new HttpsError("permission-denied", "Token does not belong to the selected vendor.");
+    if (token.vendorId !== RESTAURANT_ID) {
+      throw new HttpsError("permission-denied", "This token belongs to a legacy outlet.");
     }
     if (parsed.orderId && token.orderId !== parsed.orderId) {
       throw new HttpsError("invalid-argument", "QR payload orderId mismatch.");
@@ -494,15 +494,15 @@ const completeOrder = onCall(async (request) => {
 });
 
 const staffToggleVendorOpen = onCall(async (request) => {
-  const vendorId = typeof request.data?.vendorId === "string" ? request.data.vendorId.trim() : "";
+  const vendorId = resolvePinnedVendorId(request.data?.vendorId);
   const isOpen = request.data?.isOpen;
   const closedReason =
     typeof request.data?.closedReason === "string" ? request.data.closedReason.trim().slice(0, 160) : null;
   const reopenTime =
     typeof request.data?.reopenTime === "string" ? request.data.reopenTime.trim().slice(0, 40) : null;
 
-  if (!vendorId || typeof isOpen !== "boolean") {
-    throw new HttpsError("invalid-argument", "vendorId and boolean isOpen are required.");
+  if (typeof isOpen !== "boolean") {
+    throw new HttpsError("invalid-argument", "boolean isOpen is required.");
   }
 
   const ctx = await requireStaffOrOwner(request, "orders", vendorId);

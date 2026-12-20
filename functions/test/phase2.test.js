@@ -25,13 +25,13 @@ const {
 const {
   staffToggleMenuAvailability,
   staffUpsertMenuItem,
-  staffDeleteMenuItem
+  archiveMenuItem
 } = require("../src/menu");
 const {
   setRazorpayClientFactory,
   computePaymentSignature
 } = require("../src/razorpayClient");
-const { ROLES, ORDER_STATUS, TOKEN_STATUS } = require("../src/constants");
+const { ROLES, RESTAURANT_ID, ORDER_STATUS, TOKEN_STATUS } = require("../src/constants");
 
 const db = getFirestore();
 const auth = getAuth();
@@ -121,7 +121,6 @@ async function setupActors() {
       email: "staff.a@kuksi.app",
       password: "Staff@1234",
       name: "Staff A",
-      vendorId: "vendor_1",
       permissions: { orders: true, menu: true, inventory: false }
     },
     auth: ownerAuth
@@ -131,7 +130,7 @@ async function setupActors() {
     token: {
       email: "staff.a@kuksi.app",
       role: ROLES.STAFF,
-      vendorId: "vendor_1",
+      vendorId: RESTAURANT_ID,
       permissions: staffA.permissions,
       disabled: false
     }
@@ -142,7 +141,6 @@ async function setupActors() {
       email: "staff.nomenu@kuksi.app",
       password: "Staff@1234",
       name: "Staff Orders Only",
-      vendorId: "vendor_1",
       permissions: { orders: true, menu: false, inventory: false }
     },
     auth: ownerAuth
@@ -152,29 +150,38 @@ async function setupActors() {
     token: {
       email: "staff.nomenu@kuksi.app",
       role: ROLES.STAFF,
-      vendorId: "vendor_1",
+      vendorId: RESTAURANT_ID,
       permissions: staffANoMenu.permissions,
       disabled: false
     }
   };
 
-  const staffB = await createStaffAccount.run({
-    data: {
-      email: "staff.b@kuksi.app",
-      password: "Staff@1234",
-      name: "Staff B",
-      vendorId: "vendor_2",
-      permissions: { orders: true, menu: true, inventory: true }
-    },
-    auth: ownerAuth
+  const legacyStaffUser = await auth.createUser({
+    email: "staff.legacy@kuksi.app",
+    password: "Staff@1234"
   });
-  const staffBAuth = {
-    uid: staffB.uid,
+  await auth.setCustomUserClaims(legacyStaffUser.uid, {
+    role: ROLES.STAFF,
+    vendorId: "legacy_outlet",
+    permissions: { orders: true, menu: true, inventory: true },
+    disabled: false
+  });
+  await db.collection("users").doc(legacyStaffUser.uid).set({
+    uid: legacyStaffUser.uid,
+    email: "staff.legacy@kuksi.app",
+    name: "Legacy Staff",
+    role: ROLES.STAFF,
+    vendorId: "legacy_outlet",
+    permissions: { orders: true, menu: true, inventory: true },
+    disabled: false
+  });
+  const legacyStaffAuth = {
+    uid: legacyStaffUser.uid,
     token: {
-      email: "staff.b@kuksi.app",
+      email: "staff.legacy@kuksi.app",
       role: ROLES.STAFF,
-      vendorId: "vendor_2",
-      permissions: staffB.permissions,
+      vendorId: "legacy_outlet",
+      permissions: { orders: true, menu: true, inventory: true },
       disabled: false
     }
   };
@@ -192,13 +199,12 @@ async function setupActors() {
     token: { email: "stu@s.amity.edu", role: ROLES.STUDENT, disabled: false }
   };
 
-  return { ownerAuth, staffAAuth, staffANoMenuAuth, staffBAuth, studentAuth };
+  return { ownerAuth, staffAAuth, staffANoMenuAuth, legacyStaffAuth, studentAuth };
 }
 
-async function createPaidOrder(studentAuth, vendorId = "vendor_1", itemId = "item_001") {
+async function createPaidOrder(studentAuth, itemId = "item_001") {
   const orderRes = await createPaymentOrder.run({
     data: {
-      vendorId,
       timeSlot: "1:00 PM",
       items: [{ id: itemId, qty: 1 }]
     },
@@ -233,55 +239,44 @@ test.beforeEach(async () => {
   await clearAll();
   installStub();
 
-  await db.collection("vendors").doc("vendor_1").set({
-    vendorId: "vendor_1",
-    name: "Fano's Bakery",
+  await db.collection("vendors").doc(RESTAURANT_ID).set({
+    vendorId: RESTAURANT_ID,
+    name: "Kuksi",
     isOpen: true,
-    prepTimeMin: 10
-  });
-  await db.collection("vendors").doc("vendor_2").set({
-    vendorId: "vendor_2",
-    name: "Kelvin Scale",
-    isOpen: true,
-    prepTimeMin: 10
+    prepTimeMin: 10,
+    categories: [
+      { id: "cat_puffs", name: "Puffs" },
+      { id: "cat_buns", name: "Buns" }
+    ]
   });
   await db.collection("menuItems").doc("item_001").set({
     id: "item_001",
-    vendorId: "vendor_1",
+    vendorId: RESTAURANT_ID,
     name: "Veg Puff",
     category: "Puffs",
     price: 20,
     available: true,
+    archived: false,
+    sortOrder: 0,
     emoji: "🥐",
-    prepTime: 8
-  });
-  await db.collection("menuItems").doc("item_002").set({
-    id: "item_002",
-    vendorId: "vendor_2",
-    name: "Sundae",
-    category: "Sundaes",
-    price: 90,
-    available: true,
-    emoji: "🍨",
-    prepTime: 5
+    prepTime: 8,
+    updatedAt: "2026-12-20T00:00:00.000Z"
   });
 });
 
 test("token verifies once under concurrent calls, rejects before ready, and cannot be reused after completion", async () => {
   const { staffAAuth, studentAuth } = await setupActors();
-  const order = await createPaidOrder(studentAuth, "vendor_1", "item_001");
+  const order = await createPaidOrder(studentAuth, "item_001");
 
-  // Verify before ready rejected (pending -> rejected)
   await assert.rejects(
     () =>
       verifyCollectionToken.run({
-        data: { code: order.tokenCode, vendorId: "vendor_1" },
+        data: { code: order.tokenCode },
         auth: staffAAuth
       }),
     (err) => err.code === "failed-precondition"
   );
 
-  // Advance pending -> accepted -> preparing -> ready
   await staffUpdateOrderStatus.run({
     data: { orderId: order.orderId, newStatus: ORDER_STATUS.ACCEPTED },
     auth: staffAAuth
@@ -295,20 +290,18 @@ test("token verifies once under concurrent calls, rejects before ready, and cann
     auth: staffAAuth
   });
 
-  // Complete before verify rejected
   await assert.rejects(
     () => completeOrder.run({ data: { orderId: order.orderId }, auth: staffAAuth }),
     (err) => err.code === "failed-precondition"
   );
 
-  // Two concurrent verifyCollectionToken calls -> exactly ONE succeeds
   const results = await Promise.allSettled([
     verifyCollectionToken.run({
-      data: { code: order.tokenCode, vendorId: "vendor_1" },
+      data: { code: order.tokenCode },
       auth: staffAAuth
     }),
     verifyCollectionToken.run({
-      data: { scannedPayload: order.qrPayload, vendorId: "vendor_1" },
+      data: { scannedPayload: order.qrPayload },
       auth: staffAAuth
     })
   ]);
@@ -320,7 +313,6 @@ test("token verifies once under concurrent calls, rejects before ready, and cann
   assert.equal(fulfilled[0].value.paperTokenNumber, 1);
   assert.equal(rejected[0].reason.code, "failed-precondition");
 
-  // Complete order -> token becomes used/invalidated and activeTokenCodes lock removed
   const completed = await completeOrder.run({
     data: { orderId: order.orderId },
     auth: staffAAuth
@@ -333,11 +325,10 @@ test("token verifies once under concurrent calls, rejects before ready, and cann
   const activeCodeSnap = await db.collection("activeTokenCodes").doc(order.tokenCode).get();
   assert.equal(activeCodeSnap.exists, false);
 
-  // Completed token cannot be verified or completed again
   await assert.rejects(
     () =>
       verifyCollectionToken.run({
-        data: { code: order.tokenCode, vendorId: "vendor_1" },
+        data: { code: order.tokenCode },
         auth: staffAAuth
       }),
     (err) => err.code === "failed-precondition"
@@ -348,15 +339,15 @@ test("token verifies once under concurrent calls, rejects before ready, and cann
   );
 });
 
-test("cross-vendor isolation, permission enforcement, owner-only price edits, and student rejection", async () => {
-  const { ownerAuth, staffAAuth, staffANoMenuAuth, staffBAuth, studentAuth } = await setupActors();
-  const orderV1 = await createPaidOrder(studentAuth, "vendor_1", "item_001");
+test("legacy vendor rejection, permission enforcement, owner-only price/archive, and student rejection", async () => {
+  const { ownerAuth, staffAAuth, staffANoMenuAuth, legacyStaffAuth, studentAuth } = await setupActors();
+  const order = await createPaidOrder(studentAuth, "item_001");
 
   // Student cannot call any staff functions
   await assert.rejects(
     () =>
       staffUpdateOrderStatus.run({
-        data: { orderId: orderV1.orderId, newStatus: ORDER_STATUS.ACCEPTED },
+        data: { orderId: order.orderId, newStatus: ORDER_STATUS.ACCEPTED },
         auth: studentAuth
       }),
     (err) => err.code === "permission-denied"
@@ -364,13 +355,13 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
   await assert.rejects(
     () =>
       verifyCollectionToken.run({
-        data: { code: orderV1.tokenCode, vendorId: "vendor_1" },
+        data: { code: order.tokenCode },
         auth: studentAuth
       }),
     (err) => err.code === "permission-denied"
   );
   await assert.rejects(
-    () => completeOrder.run({ data: { orderId: orderV1.orderId }, auth: studentAuth }),
+    () => completeOrder.run({ data: { orderId: order.orderId }, auth: studentAuth }),
     (err) => err.code === "permission-denied"
   );
   await assert.rejects(
@@ -382,28 +373,28 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
     (err) => err.code === "permission-denied"
   );
 
-  // Staff of vendor B cannot touch vendor A's orders, tokens, shop status, or menu
+  // Legacy-bound staff cannot touch Kuksi orders, tokens, shop status, or menu
   await assert.rejects(
     () =>
       staffUpdateOrderStatus.run({
-        data: { orderId: orderV1.orderId, newStatus: ORDER_STATUS.ACCEPTED },
-        auth: staffBAuth
+        data: { orderId: order.orderId, newStatus: ORDER_STATUS.ACCEPTED },
+        auth: legacyStaffAuth
       }),
     (err) => err.code === "permission-denied"
   );
   await assert.rejects(
     () =>
       verifyCollectionToken.run({
-        data: { code: orderV1.tokenCode },
-        auth: staffBAuth
+        data: { code: order.tokenCode },
+        auth: legacyStaffAuth
       }),
     (err) => err.code === "permission-denied"
   );
   await assert.rejects(
     () =>
       staffToggleVendorOpen.run({
-        data: { vendorId: "vendor_1", isOpen: false },
-        auth: staffBAuth
+        data: { isOpen: false },
+        auth: legacyStaffAuth
       }),
     (err) => err.code === "permission-denied"
   );
@@ -411,7 +402,7 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
     () =>
       staffToggleMenuAvailability.run({
         data: { itemId: "item_001", available: false },
-        auth: staffBAuth
+        auth: legacyStaffAuth
       }),
     (err) => err.code === "permission-denied"
   );
@@ -429,9 +420,8 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
     () =>
       staffUpsertMenuItem.run({
         data: {
-          vendorId: "vendor_1",
           name: "Unauthorized Item",
-          category: "Snacks",
+          category: "Puffs",
           price: 30
         },
         auth: staffANoMenuAuth
@@ -439,7 +429,7 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
     (err) => err.code === "permission-denied"
   );
 
-  // Staff WITH `menu` permission can toggle availability and edit name, but CANNOT edit price
+  // Staff WITH `menu` permission can toggle availability and edit non-price fields, but CANNOT edit price or archive
   const toggled = await staffToggleMenuAvailability.run({
     data: { itemId: "item_001", available: false },
     auth: staffAAuth
@@ -454,10 +444,16 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
           name: "Veg Puff",
           category: "Puffs",
           price: 999,
-          available: true
+          available: true,
+          expectedUpdatedAt: toggled.updatedAt
         },
         auth: staffAAuth
       }),
+    (err) => err.code === "permission-denied"
+  );
+
+  await assert.rejects(
+    () => archiveMenuItem.run({ data: { itemId: "item_001" }, auth: staffAAuth }),
     (err) => err.code === "permission-denied"
   );
 
@@ -468,7 +464,8 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
       name: "Veg Puff",
       category: "Puffs",
       price: 25,
-      available: true
+      available: true,
+      expectedUpdatedAt: toggled.updatedAt
     },
     auth: ownerAuth
   });
@@ -482,10 +479,9 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
   assert.equal(auditSnap.docs[0].data().before.price, 20);
   assert.equal(auditSnap.docs[0].data().after.price, 25);
 
-  // Staff with `menu` permission can add and delete an item
+  // Staff with `menu` permission can add an item; owner archives it (never hard-deleted)
   const created = await staffUpsertMenuItem.run({
     data: {
-      vendorId: "vendor_1",
       name: "Masala Bun",
       category: "Buns",
       price: 18,
@@ -494,16 +490,19 @@ test("cross-vendor isolation, permission enforcement, owner-only price edits, an
     auth: staffAAuth
   });
   assert.ok(created.itemId);
-  const deleted = await staffDeleteMenuItem.run({
+  const archived = await archiveMenuItem.run({
     data: { itemId: created.itemId },
-    auth: staffAAuth
+    auth: ownerAuth
   });
-  assert.equal(deleted.deleted, true);
+  assert.equal(archived.archived, true);
+  const stillExists = await db.collection("menuItems").doc(created.itemId).get();
+  assert.equal(stillExists.exists, true);
+  assert.equal(stillExists.data().archived, true);
 });
 
 test("staff rejection of pending order triggers full refund and invalidates token", async () => {
   const { staffAAuth, studentAuth } = await setupActors();
-  const order = await createPaidOrder(studentAuth, "vendor_1", "item_001");
+  const order = await createPaidOrder(studentAuth, "item_001");
 
   const rejected = await staffUpdateOrderStatus.run({
     data: {

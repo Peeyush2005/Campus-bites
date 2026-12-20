@@ -52,7 +52,7 @@ async function callCallable(name, data, idToken = null) {
 
 test("Phase 4 E2E: owner dashboard hosting, staff/student management, manual refund, and payment reconciliation", async () => {
   const rootDir = path.join(__dirname, "..");
-  execFileSync("node", ["scripts/seed.js", "--force"], { cwd: rootDir, stdio: "pipe" });
+  execFileSync("node", ["scripts/seed.js", "--force", "--sample"], { cwd: rootDir, stdio: "pipe" });
   execFileSync(
     "node",
     [
@@ -67,7 +67,6 @@ test("Phase 4 E2E: owner dashboard hosting, staff/student management, manual ref
     { cwd: rootDir, stdio: "pipe" }
   );
 
-  // 1. Hosting serves owner.html and js/owner.js
   const ownerHtml = await (await fetch(`${HOSTING_URL}/owner.html`)).text();
   assert.ok(ownerHtml.includes("js/owner.js"));
   const ownerJs = await (await fetch(`${HOSTING_URL}/js/owner.js`)).text();
@@ -76,14 +75,12 @@ test("Phase 4 E2E: owner dashboard hosting, staff/student management, manual ref
 
   const ownerLogin = await authSignIn("owner@kuksi.app", "Owner@1234");
 
-  // 2. Owner creates staff, updates permissions, and student registers
   const staffRes = await callCallable(
     "createStaffAccount",
     {
       email: "p4.staff@kuksi.app",
       password: "Staff@1234",
       name: "P4 Staff",
-      vendorId: "vendor_1",
       permissions: { orders: true, menu: false, inventory: true }
     },
     ownerLogin.idToken
@@ -99,22 +96,21 @@ test("Phase 4 E2E: owner dashboard hosting, staff/student management, manual ref
   );
   const stuLogin = await authSignIn("p4.student@s.amity.edu", "Student@1234");
 
-  // 3. Student places & pays for 2 orders
+  // sample_item_001 = ₹20 -> 2*20 = ₹40, 3*20 = ₹60
   const o1 = await callCallable(
     "createPaymentOrder",
-    { vendorId: "vendor_1", timeSlot: "1:00 PM", items: [{ id: "item_001", qty: 2 }] },
+    { timeSlot: "1:00 PM", items: [{ id: "sample_item_001", qty: 2 }] },
     stuLogin.idToken
   );
   await callCallable("emulatorCompleteTestPayment", { orderId: o1.body.result.orderId }, stuLogin.idToken);
 
   const o2 = await callCallable(
     "createPaymentOrder",
-    { vendorId: "vendor_1", timeSlot: "2:00 PM", items: [{ id: "item_001", qty: 3 }] },
+    { timeSlot: "2:00 PM", items: [{ id: "sample_item_001", qty: 3 }] },
     stuLogin.idToken
   );
   await callCallable("emulatorCompleteTestPayment", { orderId: o2.body.result.orderId }, stuLogin.idToken);
 
-  // 4. Staff cannot call issueRefund (403); Owner issues 50% refund on o1
   const staffRefund = await callCallable(
     "issueRefund",
     { orderId: o1.body.result.orderId, overridePct: 50, reason: "Staff forbidden" },
@@ -129,18 +125,16 @@ test("Phase 4 E2E: owner dashboard hosting, staff/student management, manual ref
   );
   assert.equal(ownerRefund.status, 200);
   assert.equal(ownerRefund.body.result.status, "refunded");
-  assert.equal(ownerRefund.body.result.refundAmount, 450);
+  assert.equal(ownerRefund.body.result.refundAmount, 20);
 
-  // 5. Verify payments collection totals reconcile cleanly (item_001 = ₹450: 900 + 1350 = 2250 gross, 450 refunded, 1800 net)
   const paymentsSnap = await db.collection("payments").get();
   const payments = paymentsSnap.docs.map((d) => d.data());
   const gross = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
   const refunded = payments.reduce((s, p) => s + Number(p.refundedAmount || 0), 0);
-  assert.equal(gross, 2250);
-  assert.equal(refunded, 450);
-  assert.equal(gross - refunded, 1800);
+  assert.equal(gross, 100);
+  assert.equal(refunded, 20);
+  assert.equal(gross - refunded, 80);
 
-  // 6. Owner disables student -> student cannot place new order
   const disRes = await callCallable(
     "setUserDisabled",
     { uid: stuSignup.localId, disabled: true, reason: "E2E disable" },
@@ -150,7 +144,7 @@ test("Phase 4 E2E: owner dashboard hosting, staff/student management, manual ref
 
   const blockedOrder = await callCallable(
     "createPaymentOrder",
-    { vendorId: "vendor_1", timeSlot: "3:00 PM", items: [{ id: "item_001", qty: 1 }] },
+    { timeSlot: "3:00 PM", items: [{ id: "sample_item_001", qty: 1 }] },
     stuLogin.idToken
   );
   assert.equal(blockedOrder.status, 403);

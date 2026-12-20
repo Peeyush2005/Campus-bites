@@ -54,10 +54,10 @@ async function callCallable(name, data, idToken = null) {
   return { status: res.status, ok: res.ok, body: json };
 }
 
-test("Phase 0 E2E: seed, create-owner, migrate, hosting isolation, and live callable auth/staff flows", async () => {
+test("Phase 0 E2E: single-restaurant seed, create-owner, migrate, hosting isolation, and live callable auth/staff flows", async () => {
   const rootDir = path.join(__dirname, "..");
 
-  // 1. Run seed.js and create-owner.js against live emulators
+  // 1. Production seed creates config/* and vendors/kuksi ONLY (0 menu items)
   execFileSync("node", ["scripts/seed.js", "--force"], { cwd: rootDir, stdio: "pipe" });
   execFileSync(
     "node",
@@ -74,9 +74,10 @@ test("Phase 0 E2E: seed, create-owner, migrate, hosting isolation, and live call
   );
 
   const vendorsSnap = await db.collection("vendors").get();
-  assert.equal(vendorsSnap.size, 4);
+  assert.equal(vendorsSnap.size, 1);
+  assert.equal(vendorsSnap.docs[0].id, "kuksi");
   const menuSnap = await db.collection("menuItems").get();
-  assert.ok(menuSnap.size > 100);
+  assert.equal(menuSnap.size, 0);
   const appCfg = await db.collection("config").doc("app").get();
   assert.equal(appCfg.exists, true);
 
@@ -91,13 +92,13 @@ test("Phase 0 E2E: seed, create-owner, migrate, hosting isolation, and live call
     email: "legacy@campusbites.in",
     name: "Legacy Admin",
     role: "admin",
-    vendorId: "vendor_1",
+    vendorId: "kuksi",
     password: "plaintext_password_leak"
   });
   await db.collection("orders").doc("legacy_ord_1").set({
     orderId: "legacy_ord_1",
     userId: "someone",
-    vendorId: "vendor_1",
+    vendorId: "kuksi",
     status: "pickedUp",
     statusHistory: [{ status: "pickedUp", time: new Date().toISOString(), by: "student" }]
   });
@@ -131,6 +132,7 @@ test("Phase 0 E2E: seed, create-owner, migrate, hosting isolation, and live call
     "Kuksi_Requirements_Handover.docx",
     "firestore.rules",
     "firestore.indexes.json",
+    "storage.rules",
     "package.json",
     "temp_docx.txt"
   ]) {
@@ -158,11 +160,6 @@ test("Phase 0 E2E: seed, create-owner, migrate, hosting isolation, and live call
     assert.ok(html.includes("firebase-functions.js"), `${page} missing firebase-functions.js`);
   }
 
-  // Deleted temp_docx.txt must not exist and must rewrite to index.html
-  const tempDocxRes = await fetch(`${HOSTING_URL}/temp_docx.txt`);
-  const tempDocxText = await tempDocxRes.text();
-  assert.ok(tempDocxText.includes("<title>CampusBites"), "temp_docx.txt should rewrite to index.html");
-
   // 4. Live Functions Emulator: student registration happy path & failure path
   const studentSignup = await authSignUp("e2e.student@s.amity.edu", "Student@1234");
   const regOk = await callCallable(
@@ -181,7 +178,7 @@ test("Phase 0 E2E: seed, create-owner, migrate, hosting isolation, and live call
   );
   assert.equal(regFail.status, 403);
 
-  // 5. Live Functions Emulator: owner creates staff; student rejected
+  // 5. Live Functions Emulator: owner creates staff pinned to kuksi; student rejected
   const studentFresh = await authSignIn("e2e.student@s.amity.edu", "Student@1234");
   const studentCreateStaff = await callCallable(
     "createStaffAccount",
@@ -189,7 +186,6 @@ test("Phase 0 E2E: seed, create-owner, migrate, hosting isolation, and live call
       email: "hackstaff@kuksi.app",
       password: "Staff@1234",
       name: "Hack",
-      vendorId: "vendor_1",
       permissions: { orders: true, menu: true, inventory: true }
     },
     studentFresh.idToken
@@ -203,20 +199,17 @@ test("Phase 0 E2E: seed, create-owner, migrate, hosting isolation, and live call
       email: "staff.e2e@kuksi.app",
       password: "Staff@1234",
       name: "E2E Staff",
-      vendorId: "vendor_1",
       permissions: { orders: true, menu: true, inventory: false }
     },
     ownerLogin.idToken
   );
   assert.equal(ownerCreateStaff.status, 200);
   assert.equal(ownerCreateStaff.body.result.role, "staff");
-  assert.equal(ownerCreateStaff.body.result.vendorId, "vendor_1");
+  assert.equal(ownerCreateStaff.body.result.vendorId, "kuksi");
 
-  // Staff can sign in via Auth emulator
   const staffLogin = await authSignIn("staff.e2e@kuksi.app", "Staff@1234");
   assert.ok(staffLogin.idToken);
 
-  // Owner disables student
   const disableRes = await callCallable(
     "setUserDisabled",
     { uid: studentSignup.localId, disabled: true, reason: "E2E test" },
