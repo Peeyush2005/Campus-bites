@@ -63,6 +63,9 @@ function initFirebase() {
       if (functions) {
         functions.useEmulator("127.0.0.1", 5001);
       }
+      if (storage && typeof storage.useEmulator === "function") {
+        storage.useEmulator("127.0.0.1", 9199);
+      }
       console.log(`[${APP_NAME}] Connected to Firebase Emulator Suite`);
     } else {
       console.log(`[${APP_NAME}] Firebase connected`);
@@ -469,7 +472,7 @@ function listenToAllTokens(callback, limitCount = 300, onError = null) {
     );
 }
 
-function listenToAuditLogs(callback, limitCount = 200, onError = null) {
+function listenToAllAuditLogsFallback(callback, limitCount = 200, onError = null) {
   initFirebase();
   return db.collection("auditLogs")
     .orderBy("timestamp", "desc")
@@ -481,6 +484,92 @@ function listenToAuditLogs(callback, limitCount = 200, onError = null) {
         if (onError) onError(err);
       }
     );
+}
+
+function listenToAllRestaurantMenuItems(callback, onError = null) {
+  initFirebase();
+  return db.collection("menuItems")
+    .where("vendorId", "==", RESTAURANT_ID)
+    .onSnapshot(
+      (snap) => {
+        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        items.sort((a, b) => {
+          const sa = Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : 0;
+          const sb = Number.isFinite(Number(b.sortOrder)) ? Number(b.sortOrder) : 0;
+          if (sa !== sb) return sa - sb;
+          return String(a.name || "").localeCompare(String(b.name || ""));
+        });
+        callback(items);
+      },
+      (err) => {
+        console.warn("listenToAllRestaurantMenuItems error:", err.message);
+        if (onError) onError(err);
+      }
+    );
+}
+
+function listenToRestaurantOrders(callback, limitCount = 300, onError = null) {
+  initFirebase();
+  return db.collection("orders")
+    .where("vendorId", "==", RESTAURANT_ID)
+    .orderBy("createdAt", "desc")
+    .limit(limitCount)
+    .onSnapshot(
+      (snap) => callback(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (err) => {
+        console.warn("listenToRestaurantOrders error:", err.message);
+        if (onError) onError(err);
+      }
+    );
+}
+
+function listenToRestaurantPayments(callback, limitCount = 300, onError = null) {
+  initFirebase();
+  return db.collection("payments")
+    .where("vendorId", "==", RESTAURANT_ID)
+    .orderBy("createdAt", "desc")
+    .limit(limitCount)
+    .onSnapshot(
+      (snap) => callback(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (err) => {
+        console.warn("listenToRestaurantPayments error:", err.message);
+        if (onError) onError(err);
+      }
+    );
+}
+
+function listenToRestaurantTokens(callback, limitCount = 300, onError = null) {
+  initFirebase();
+  return db.collection("tokens")
+    .where("vendorId", "==", RESTAURANT_ID)
+    .orderBy("createdAt", "desc")
+    .limit(limitCount)
+    .onSnapshot(
+      (snap) => callback(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (err) => {
+        console.warn("listenToRestaurantTokens error:", err.message);
+        if (onError) onError(err);
+      }
+    );
+}
+
+function listenToRestaurantAuditLogs(callback, limitCount = 200, onError = null) {
+  initFirebase();
+  return db.collection("auditLogs")
+    .where("vendorId", "==", RESTAURANT_ID)
+    .orderBy("timestamp", "desc")
+    .limit(limitCount)
+    .onSnapshot(
+      (snap) => callback(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      (err) => {
+        console.warn("listenToRestaurantAuditLogs error:", err.message);
+        if (onError) onError(err);
+      }
+    );
+}
+
+function listenToAuditLogs(callback, limitCount = 200, onError = null) {
+  return listenToAllAuditLogsFallback(callback, limitCount, onError);
 }
 
 // ─── Firebase Auth Adapter ─────────────────────────────────────
@@ -525,6 +614,24 @@ const STORAGE = {
     const ref = storage.ref(`invoices/${orderId}.pdf`);
     await ref.put(pdfBlob);
     return ref.getDownloadURL();
+  },
+
+  async uploadMenuItemPhoto(itemId, file) {
+    initFirebase();
+    if (!storage) throw new Error("Firebase Storage is not initialized.");
+    if (!file || !file.type || !file.type.startsWith("image/")) {
+      throw new Error("Please select an image file (JPG, PNG, WebP, etc.).");
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      throw new Error("Image must be 5 MB or smaller.");
+    }
+    const safeItemId = String(itemId || "new").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeName = String(file.name || "photo.jpg").replace(/[^a-zA-Z0-9._-]/g, "_").slice(-60);
+    const photoPath = `menuItems/${safeItemId}/${Date.now()}_${safeName}`;
+    const ref = storage.ref(photoPath);
+    await ref.put(file, { contentType: file.type });
+    const photoUrl = await ref.getDownloadURL();
+    return { photoUrl, photoPath };
   }
 };
 

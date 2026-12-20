@@ -1,20 +1,22 @@
 // ============================================================
-//  Kuksi / CampusBites — js/admin.js
-//  Role-based Staff Operations Portal:
-//   - Permission-gated navigation (orders, menu)
+//  Kuksi — js/admin.js
+//  Role-based Staff Operations Portal (single-restaurant):
+//   - Permission-gated navigation (orders, menu, inventory)
 //   - Real-time order queue & status transitions
 //   - QR + manual token verification -> daily paper token
 //   - Order completion (invalidates token)
-//   - Menu management (owner-only price edits)
+//   - Menu management (staff: availability & non-price edits;
+//     owner: full control incl. price & archive)
 // ============================================================
 
 const ADMIN_APP = {
   currentRoute: "dashboard",
-  activeVendorId: null,
+  activeVendorId: RESTAURANT_ID,
   activeFilter: ORDER_STATUS.PENDING,
   session: null,
   features: FEATURES,
   orders: [],
+  menuItems: [],
   inventoryItems: [],
   inventoryLedger: [],
   invFilters: { itemId: "all", staffUid: "all", date: "" },
@@ -38,17 +40,17 @@ const ADMIN_APP = {
     if (!session) return;
     this.session = session;
     this.features = await DB.getFeatures();
+    this.activeVendorId = RESTAURANT_ID;
 
     if (session.role === ROLES.OWNER) {
-      const vendors = await DB.getVendors();
-      this.activeVendorId = session.vendorId || vendors[0]?.vendorId || "vendor_1";
-      this.renderOwnerVendorSwitcher(vendors);
-    } else {
-      this.activeVendorId = session.vendorId;
-      if (!this.activeVendorId) {
-        showToast("Staff account is not assigned to a vendor.", "error");
-        return;
+      this.renderOwnerLink();
+    } else if (session.vendorId !== RESTAURANT_ID) {
+      const vCont = document.getElementById("admin-view");
+      if (vCont) {
+        vCont.innerHTML = `<div class="empty-state"><div class="empty-icon">🔒</div><h3>Account Needs Rebinding</h3><p>This staff account is not linked to ${escapeHTML(RESTAURANT_NAME)}. Please ask the owner to update your permissions in the Owner Console.</p></div>`;
       }
+      showToast(`Staff account is not assigned to ${RESTAURANT_NAME}.`, "error");
+      return;
     }
 
     this.applyPermissionGates();
@@ -92,34 +94,11 @@ const ADMIN_APP = {
     }
   },
 
-  renderOwnerVendorSwitcher(vendors) {
-    const wrap = document.getElementById("owner-vendor-switcher");
-    if (!wrap || !vendors.length) return;
+  renderOwnerLink() {
+    const wrap = document.getElementById("owner-console-link");
+    if (!wrap) return;
     wrap.classList.remove("hidden");
-    wrap.innerHTML = `
-      <div class="flex items-center gap-2">
-        <a href="owner.html" class="btn btn-accent btn-sm">Owner Portal</a>
-        <select id="owner-vendor-select" class="form-control" style="padding:6px 10px; font-size:13px; min-width:160px">
-          ${vendors
-            .map(
-              (v) =>
-                `<option value="${escapeHTML(v.vendorId)}" ${v.vendorId === this.activeVendorId ? "selected" : ""}>${escapeHTML(v.name)}</option>`
-            )
-            .join("")}
-        </select>
-      </div>
-    `;
-    document.getElementById("owner-vendor-select")?.addEventListener("change", async (e) => {
-      this.activeVendorId = e.target.value;
-      this.lastVerifyResult = null;
-      this.lastVerifyError = null;
-      await this.loadVendorHeader();
-      this.startRealtimeOrders();
-      if (this.hasPerm("inventory")) {
-        this.startRealtimeInventory();
-      }
-      await this.navigate(this.currentRoute);
-    });
+    wrap.innerHTML = `<a href="owner.html" class="btn btn-accent btn-sm">Owner Console</a>`;
   },
 
   async loadVendorHeader() {
@@ -374,7 +353,7 @@ const ADMIN_APP = {
       </div>
 
       <div class="chart-card mb-6" data-reveal>
-         <h3 class="chart-title">Live Outlet Summary</h3>
+         <h3 class="chart-title">Live Restaurant Summary</h3>
          <div class="insights-grid">
            <div class="insight-box">
              <div class="insight-header"><span class="insight-icon">📈</span> Top Ordered Items</div>
@@ -537,7 +516,7 @@ const ADMIN_APP = {
         vendorId: this.activeVendorId,
         isOpen: newState
       });
-      showToast(`Shop is now ${newState ? "Open" : "Closed"}`, newState ? "success" : "warning");
+      showToast(`Restaurant is now ${newState ? "Open" : "Closed"}`, newState ? "success" : "warning");
       await this.loadVendorHeader();
       await this.navigate(this.currentRoute);
     } catch (err) {
@@ -960,21 +939,27 @@ const ADMIN_APP = {
 
   // ─── MENU View ────────────────────────────────────────────────
   async renderMenu() {
-    const items = await DB.getMenuItems(this.activeVendorId);
+    const [rest, items] = await Promise.all([
+      DB.getRestaurant(),
+      DB.getMenuItems(RESTAURANT_ID, false)
+    ]);
+    this.vendor = rest;
+    this.menuItems = items;
     const isOwner = this.session?.role === ROLES.OWNER;
 
     return `
       <div class="page-header flex justify-between items-center" data-reveal style="flex-wrap:wrap; gap:16px">
         <div>
           <h1 class="page-title">Menu Management</h1>
-          <p class="page-subtitle">${isOwner ? "Owner mode: full menu & price editing" : "Staff mode: update items & availability (price edits are owner-only)"}</p>
+          <p class="page-subtitle">${isOwner ? "Owner mode: full menu, price &amp; archive control" : "Staff mode: update availability &amp; non-price details (pricing and archiving are owner-only)"}</p>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
            <div class="search-bar" style="width:240px">
              <span class="search-icon">🔍</span>
              <input type="text" id="admin-menu-search" placeholder="Search items..." />
            </div>
-           <button class="btn btn-accent" onclick="ADMIN_APP.openAddItemModal()">+ Add New Item</button>
+           ${isOwner ? `<a href="owner.html" class="btn btn-outline btn-sm">Categories &amp; Archive</a>` : ""}
+           ${isOwner ? `<button class="btn btn-accent" onclick="ADMIN_APP.openAddItemModal()">+ Add New Item</button>` : ""}
         </div>
       </div>
 
@@ -991,7 +976,7 @@ const ADMIN_APP = {
               </tr>
             </thead>
             <tbody id="admin-menu-tbody">
-              ${items.map((i) => this.generateMenuRow(i)).join("")}
+              ${items.length ? items.map((i) => this.generateMenuRow(i)).join("") : `<tr><td colspan="5" class="text-muted" style="padding:28px">No active menu items yet.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -1000,16 +985,22 @@ const ADMIN_APP = {
   },
 
   generateMenuRow(item) {
+    const isOwner = this.session?.role === ROLES.OWNER;
+    const scheduleWindow = formatScheduleWindow(item.schedule);
     return `
       <tr data-search-menu-item>
         <td style="text-align:left">
            <div class="item-name-cell">
-             <div class="item-emoji-box">${escapeHTML(item.emoji || "🍽️")}</div>
-             <span class="menu-item-name-col font-600">${escapeHTML(item.name)}</span>
+             <div class="item-emoji-box">${item.photoUrl ? `<img src="${escapeHTML(item.photoUrl)}" alt="${escapeHTML(item.name)}" style="width:100%;height:100%;object-fit:cover;border-radius:var(--radius-sm)" />` : escapeHTML(item.emoji || "🍽️")}</div>
+             <div>
+               <span class="menu-item-name-col font-600">${escapeHTML(item.name)}</span>
+               ${item.isSpecial ? ` <span class="badge" style="background:#FEF3C7;color:#92400E;font-size:10px">★ Special</span>` : ""}
+               ${scheduleWindow ? `<div class="text-xs text-muted">🕒 ${escapeHTML(scheduleWindow)}</div>` : ""}
+             </div>
            </div>
         </td>
         <td>${escapeHTML(item.category)}</td>
-        <td class="font-600 text-primary">₹${Number(item.price)}</td>
+        <td class="font-600 text-primary">${formatPrice(item.price)}</td>
         <td>
            <button class="avail-toggle" data-state="${item.available}" data-action="toggle-avail" data-id="${escapeHTML(item.id)}" data-current="${item.available}">
              ${item.available ? "● Available" : "○ Sold Out"}
@@ -1018,7 +1009,7 @@ const ADMIN_APP = {
         <td style="text-align:right">
            <div class="flex justify-end gap-2">
              <button class="btn-icon-sm" aria-label="Edit" data-action="edit" data-id="${escapeHTML(item.id)}">✏️</button>
-             <button class="btn-icon-sm danger" aria-label="Delete" data-action="delete" data-id="${escapeHTML(item.id)}">🗑️</button>
+             ${isOwner ? `<button class="btn-icon-sm danger" aria-label="Archive" title="Archive item" data-action="archive" data-id="${escapeHTML(item.id)}">🗄️</button>` : ""}
            </div>
         </td>
       </tr>
@@ -1036,6 +1027,8 @@ const ADMIN_APP = {
 
     try {
       await callFunction("staffToggleMenuAvailability", { itemId, available: newState });
+      const target = this.menuItems.find((m) => m.id === itemId);
+      if (target) target.available = newState;
       showToast(
         newState ? "Item marked as Available ✅" : "Item marked as Sold Out",
         newState ? "success" : "warning"
@@ -1052,61 +1045,74 @@ const ADMIN_APP = {
     }
   },
 
-  async deleteMenuItem(itemId) {
-    const modalId = "delete-item-modal";
-    const bodyHtml = `
-      <div style="text-align:center; padding: 20px 0;">
-        <div style="font-size: 48px; margin-bottom: 16px;">⚠️</div>
-        <p style="margin-bottom: 24px; color: var(--text-body);">Are you sure you want to permanently delete this item? This action is audit-logged and cannot be undone.</p>
-        <div class="flex gap-3">
-          <button class="btn btn-ghost flex-1" onclick="closeModal('${modalId}')">Cancel</button>
-          <button class="btn btn-danger flex-1" onclick="ADMIN_APP.confirmDelete('${escapeHTML(itemId)}', '${modalId}')">Delete Item</button>
-        </div>
-      </div>
-    `;
-    document.getElementById(modalId)?.remove();
-    document.body.insertAdjacentHTML("beforeend", createModalHTML(modalId, "Confirm Deletion", bodyHtml));
-    openModal(modalId);
-  },
-
-  async confirmDelete(itemId, modalId) {
+  async archiveMenuItem(itemId) {
+    const item = this.menuItems.find((i) => i.id === itemId);
+    if (!item) return;
+    if (!confirm(`Archive "${item.name}"? It will be hidden from students and can be restored by the owner.`)) return;
     try {
-      await callFunction("staffDeleteMenuItem", { itemId });
-      closeModal(modalId);
-      showToast("Menu item removed.", "success");
+      await callFunction("archiveMenuItem", {
+        itemId,
+        expectedUpdatedAt: item.updatedAt || ""
+      });
+      showToast(`"${item.name}" archived.`, "success");
       await this.navigate("menu");
     } catch (err) {
-      showToast(err.message || "Failed to delete item.", "error");
+      showToast(err.message || "Failed to archive item.", "error");
+      await this.navigate("menu");
     }
   },
 
   async editMenuItem(itemId) {
-    const items = await DB.getMenuItems(this.activeVendorId);
+    const items = await DB.getMenuItems(RESTAURANT_ID, false);
+    this.menuItems = items;
     const item = items.find((i) => i.id === itemId);
     if (!item) return;
+    const categories = normalizeCategories(this.vendor?.categories);
+    const catOptions = categories.length
+      ? categories.map((c) => `<option value="${escapeHTML(c.name)}" ${item.category === c.name ? "selected" : ""}>${escapeHTML(c.name)}</option>`).join("")
+      : `<option value="${escapeHTML(item.category)}" selected>${escapeHTML(item.category)}</option>`;
 
     const isOwner = this.session?.role === ROLES.OWNER;
     const modalId = "edit-item-modal";
+    const sched = item.schedule || { enabled: false, startTime: "", endTime: "" };
     const bodyHtml = `
       <div class="form-group mb-3">
         <label>Item Name</label>
-        <input type="text" id="edit-item-name" class="form-control" value="${escapeHTML(item.name)}" />
+        <input type="text" id="edit-item-name" class="form-control" maxlength="${MENU_LIMITS.MAX_NAME_LEN}" value="${escapeHTML(item.name)}" />
       </div>
       <div class="form-group mb-3">
         <label>Category</label>
-        <input type="text" id="edit-item-cat" class="form-control" value="${escapeHTML(item.category)}" />
+        <select id="edit-item-cat" class="form-control">${catOptions}</select>
       </div>
       <div class="form-group mb-3">
         <label>Price (₹) ${isOwner ? "" : '<span class="text-xs text-muted">(Owner-only)</span>'}</label>
-        <input type="number" id="edit-item-price" class="form-control" value="${Number(item.price)}" ${isOwner ? "" : "readonly disabled"} />
+        <input type="number" step="0.01" id="edit-item-price" class="form-control" value="${Number(item.price)}" ${isOwner ? "" : "readonly disabled"} />
+      </div>
+      <div class="grid-2 mb-3">
+        <div class="form-group mb-0">
+          <label>Emoji Icon</label>
+          <input type="text" id="edit-item-emoji" class="form-control" maxlength="${MENU_LIMITS.MAX_EMOJI_LEN}" value="${escapeHTML(item.emoji || "🍽️")}" />
+        </div>
+        <div class="form-group mb-0">
+          <label>Prep Time (min)</label>
+          <input type="number" min="1" max="${MENU_LIMITS.MAX_PREP_MIN}" step="1" id="edit-item-prep" class="form-control" value="${Number(item.prepTime || 10)}" />
+        </div>
       </div>
       <div class="form-group mb-3">
-        <label>Emoji Icon</label>
-        <input type="text" id="edit-item-emoji" class="form-control" value="${escapeHTML(item.emoji || "🍽️")}" />
+        <label>Description <span class="text-xs text-muted">(optional)</span></label>
+        <textarea id="edit-item-desc" class="form-control" rows="2" maxlength="${MENU_LIMITS.MAX_DESC_LEN}">${escapeHTML(item.description || "")}</textarea>
       </div>
-      <div class="form-group mb-4">
-        <label>Prep Time (min)</label>
-        <input type="number" id="edit-item-prep" class="form-control" value="${Number(item.prepTime || 10)}" />
+      <div class="flex gap-4 flex-wrap mb-4">
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" id="edit-item-special" ${item.isSpecial === true ? "checked" : ""} /> ★ Today's Special
+        </label>
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" id="edit-item-sched" ${sched.enabled === true ? "checked" : ""} onchange="document.getElementById('edit-item-sched-wrap').style.display=this.checked?'grid':'none';" /> Scheduled (IST)
+        </label>
+      </div>
+      <div id="edit-item-sched-wrap" class="grid-2 mb-4" style="display:${sched.enabled === true ? "grid" : "none"}">
+        <input type="time" id="edit-item-start" class="form-control" value="${escapeHTML(sched.startTime || "07:00")}" />
+        <input type="time" id="edit-item-end" class="form-control" value="${escapeHTML(sched.endTime || "11:30")}" />
       </div>
       <div class="flex gap-3">
         <button class="btn btn-ghost flex-1" onclick="closeModal('${modalId}')">Cancel</button>
@@ -1119,13 +1125,35 @@ const ADMIN_APP = {
   },
 
   async submitEditItem(itemId, modalId, available) {
+    const existing = this.menuItems.find((i) => i.id === itemId);
     const name = document.getElementById("edit-item-name").value.trim();
     const category = document.getElementById("edit-item-cat").value.trim();
     const emoji = document.getElementById("edit-item-emoji").value.trim() || "🍽️";
     const prepTime = Number(document.getElementById("edit-item-prep").value || 10);
+    const description = document.getElementById("edit-item-desc").value.trim();
+    const isSpecial = document.getElementById("edit-item-special").checked;
+    const schedEnabled = document.getElementById("edit-item-sched").checked;
+    const schedule = schedEnabled
+      ? {
+          enabled: true,
+          startTime: document.getElementById("edit-item-start").value.trim(),
+          endTime: document.getElementById("edit-item-end").value.trim()
+        }
+      : { enabled: false, startTime: "", endTime: "" };
     const isOwner = this.session?.role === ROLES.OWNER;
 
-    const payload = { itemId, name, category, emoji, prepTime, available };
+    const payload = {
+      itemId,
+      name,
+      category,
+      emoji,
+      prepTime,
+      description,
+      isSpecial,
+      schedule,
+      available,
+      expectedUpdatedAt: existing?.updatedAt || ""
+    };
     if (isOwner) {
       const price = Number(document.getElementById("edit-item-price").value);
       if (!Number.isFinite(price) || price <= 0) {
@@ -1141,33 +1169,54 @@ const ADMIN_APP = {
       await this.navigate("menu");
     } catch (err) {
       showToast(err.message || "Failed to update item.", "error");
+      if (err.message && err.message.toLowerCase().includes("changed by someone else")) {
+        closeModal(modalId);
+        await this.navigate("menu");
+      }
     }
   },
 
   async openAddItemModal() {
+    const categories = normalizeCategories(this.vendor?.categories);
+    if (categories.length === 0) {
+      return showToast("No categories exist yet. Create a category in Owner Console first.", "warning");
+    }
     const modalId = "add-item-modal";
     document.getElementById(modalId)?.remove();
 
     const bodyHtml = `
       <div class="form-group mb-3">
         <label>Item Name</label>
-        <input type="text" id="add-item-name" class="form-control" placeholder="e.g. Cheese Sandwich" />
+        <input type="text" id="add-item-name" class="form-control" maxlength="${MENU_LIMITS.MAX_NAME_LEN}" placeholder="e.g. Cheese Sandwich" />
       </div>
       <div class="form-group mb-3">
         <label>Category</label>
-        <input type="text" id="add-item-cat" class="form-control" placeholder="e.g. Snacks" />
+        <select id="add-item-cat" class="form-control">
+          ${categories.map((c) => `<option value="${escapeHTML(c.name)}">${escapeHTML(c.name)}</option>`).join("")}
+        </select>
       </div>
-      <div class="form-group mb-3">
-        <label>Price (₹)</label>
-        <input type="number" id="add-item-price" class="form-control" placeholder="e.g. 50" />
+      <div class="grid-2 mb-3">
+        <div class="form-group mb-0">
+          <label>Price (₹)</label>
+          <input type="number" step="0.01" min="0.01" id="add-item-price" class="form-control" placeholder="e.g. 50" />
+        </div>
+        <div class="form-group mb-0">
+          <label>Prep Time (min)</label>
+          <input type="number" min="1" max="${MENU_LIMITS.MAX_PREP_MIN}" step="1" id="add-item-prep" class="form-control" value="10" />
+        </div>
       </div>
       <div class="form-group mb-3">
         <label>Emoji Icon</label>
-        <input type="text" id="add-item-emoji" class="form-control" placeholder="e.g. 🥪" />
+        <input type="text" id="add-item-emoji" class="form-control" maxlength="${MENU_LIMITS.MAX_EMOJI_LEN}" value="🍽️" />
       </div>
-      <div class="form-group mb-4">
-        <label>Prep Time (min)</label>
-        <input type="number" id="add-item-prep" class="form-control" value="10" />
+      <div class="form-group mb-3">
+        <label>Description <span class="text-xs text-muted">(optional)</span></label>
+        <textarea id="add-item-desc" class="form-control" rows="2" maxlength="${MENU_LIMITS.MAX_DESC_LEN}"></textarea>
+      </div>
+      <div class="flex gap-4 flex-wrap mb-4">
+        <label class="flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" id="add-item-special" /> ★ Today's Special
+        </label>
       </div>
       <button class="btn btn-primary btn-full mt-2" onclick="ADMIN_APP.submitNewItem()">Save to Menu</button>
     `;
@@ -1182,6 +1231,8 @@ const ADMIN_APP = {
     const priceStr = document.getElementById("add-item-price").value;
     const emoji = document.getElementById("add-item-emoji").value.trim() || "🍽️";
     const prepTime = Number(document.getElementById("add-item-prep").value || 10);
+    const description = document.getElementById("add-item-desc").value.trim();
+    const isSpecial = document.getElementById("add-item-special").checked;
 
     if (!name || !category || !priceStr) {
       return showToast("Please fill all required fields.", "error");
@@ -1193,12 +1244,13 @@ const ADMIN_APP = {
 
     try {
       await callFunction("staffUpsertMenuItem", {
-        vendorId: this.activeVendorId,
         name,
         category,
         price,
         emoji,
         prepTime,
+        description,
+        isSpecial,
         available: true
       });
       closeModal("add-item-modal");
@@ -1235,8 +1287,8 @@ const ADMIN_APP = {
 
       if (action === "edit") {
         await this.editMenuItem(id);
-      } else if (action === "delete") {
-        await this.deleteMenuItem(id);
+      } else if (action === "archive") {
+        await this.archiveMenuItem(id);
       } else if (action === "toggle-avail") {
         const current = btn.dataset.current === "true";
         await this.toggleAvail(id, !current);
@@ -1764,7 +1816,7 @@ const ADMIN_APP = {
     return `
       <div class="page-header" data-reveal>
         <h1 class="page-title">Staff Profile</h1>
-        <p class="page-subtitle">Assigned outlet, permissions, and session controls</p>
+        <p class="page-subtitle">Restaurant assignment, permissions, and session controls</p>
       </div>
 
       <div class="profile-card card mb-6" data-reveal>
@@ -1808,8 +1860,8 @@ const ADMIN_APP = {
             <span class="font-500">${escapeHTML(capitalize(session.role))}</span>
           </div>
           <div class="flex justify-between py-2">
-            <span class="text-muted">Assigned Vendor</span>
-            <span class="font-500">${escapeHTML(this.activeVendorId)}</span>
+            <span class="text-muted">Restaurant</span>
+            <span class="font-500">${escapeHTML(vendor?.name || RESTAURANT_NAME)}</span>
           </div>
         </div>
       </div>
