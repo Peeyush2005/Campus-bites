@@ -1,5 +1,5 @@
 // ============================================================
-//  Kuksi / CampusBites — js/queue.js
+//  Kuksi — js/queue.js
 //  Queue position & wait-time display helpers (server-assigned queueNumber)
 // ============================================================
 
@@ -9,12 +9,12 @@ const QueueManager = {
     return Number(order.queueNumber) > 0 ? Number(order.queueNumber) : 1;
   },
 
-  async getWaitTimeStr(vendorId, queuePos) {
+  async getWaitTimeStr(queuePos) {
     const minWait = 2;
     if (queuePos <= 1) return "Next!";
     try {
-      const v = await DB.getVendor(vendorId);
-      const prepMin = v?.prepTimeMin || 10;
+      const rest = await DB.getRestaurant();
+      const prepMin = rest?.prepTimeMin || 10;
       const est = Math.ceil((queuePos * prepMin) / 2) + minWait;
       return `~${est} min wait`;
     } catch (err) {

@@ -3,13 +3,185 @@
    Student SPA specific styles
    ============================================================ */
 
+/* ── Single-Restaurant Header & Closed Banner ────────────── */
+.menu-page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.restaurant-hero-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.restaurant-logo-box {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--white);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.restaurant-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.restaurant-wordmark-mark {
+  font-size: 28px;
+  line-height: 1;
+}
+
+.restaurant-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.restaurant-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.restaurant-meta-pill {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+}
+
+.menu-search-bar {
+  max-width: 300px;
+  width: 100%;
+}
+
+.closed-state-banner {
+  background: var(--error-bg);
+  color: var(--error);
+  border: 1px solid rgba(185, 28, 28, 0.25);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
 /* ── Menu Categories Grid ────────────────────────────────── */
 .menu-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: var(--space-4);
   margin-top: var(--space-4);
 }
+
+.menu-item-media {
+  width: 68px;
+  height: 68px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.menu-item-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.menu-item-emoji-inner {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32px;
+}
+
+.menu-item-desc {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  line-height: 1.4;
+  margin-top: 2px;
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.menu-item-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.menu-badge-special {
+  background: #FEF3C7;
+  color: #92400E;
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.menu-badge-schedule {
+  background: var(--info-bg);
+  color: var(--info);
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.menu-badge-offhours {
+  background: #FFFBEB;
+  color: #92400E;
+}
+
+.menu-prep-time {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.menu-item-action {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.menu-action-badge {
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.category-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-5);
+  scrollbar-width: none;
+}
+.category-tabs::-webkit-scrollbar { display: none; }
+.category-tabs .tab-btn { flex-shrink: 0; white-space: nowrap; }
 
 .category-section { margin-bottom: var(--space-8); }
 .category-title {
@@ -102,7 +274,7 @@
   background: var(--surface);
 }
 
-.cart-vendor-banner {
+.cart-restaurant-banner {
   background: var(--white);
   padding: var(--space-3);
   border-radius: var(--radius-md);
@@ -111,6 +283,26 @@
   font-size: var(--font-size-sm);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
+}
+
+.cart-alert {
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+}
+
+.cart-alert-error {
+  background: var(--error-bg);
+  color: var(--error);
+  border: 1px solid rgba(185, 28, 28, 0.25);
+}
+
+.cart-alert-warning {
+  background: #FFFBEB;
+  color: #92400E;
+  border: 1px solid rgba(217, 119, 6, 0.35);
 }
 
 .cart-item {
@@ -122,11 +314,51 @@
   align-items: center;
   gap: var(--space-3);
   box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  border: 1px solid transparent;
 }
-.cart-item-emoji { font-size: 24px; background: var(--surface); width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); }
+.cart-item-unavailable {
+  opacity: 0.78;
+  border-color: rgba(185, 28, 28, 0.35);
+  background: #FEF2F2;
+}
+.cart-item-price-changed {
+  border-color: rgba(217, 119, 6, 0.45);
+  background: #FFFBEB;
+}
+.cart-item-emoji {
+  font-size: 24px;
+  background: var(--surface);
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.cart-item-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .cart-item-info { flex: 1; min-width: 0; }
 .cart-item-name { font-weight: 600; font-size: var(--font-size-sm); color: var(--text-dark); margin-bottom: 2px; }
 .cart-item-price { color: var(--primary); font-weight: 700; font-size: var(--font-size-sm); }
+.cart-item-line-total { color: var(--text-muted); font-weight: 500; font-size: var(--font-size-xs); }
+.cart-item-notice {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #92400E;
+}
+.cart-item-unavailable-label {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--error);
+}
 
 .cart-footer {
   background: var(--white);
@@ -191,7 +423,7 @@
 }
 .active-order-header { display: flex; justify-content: space-between; align-items: flex-start; z-index: 1; position: relative; }
 .active-order-id { font-size: var(--font-size-lg); font-weight: 800; margin-bottom: 4px; }
-.active-order-vendor { font-size: var(--font-size-sm); opacity: 0.9; }
+.active-order-restaurant { font-size: var(--font-size-sm); opacity: 0.9; }
 
 .countdown-badge {
   background: rgba(0,0,0,0.3);
@@ -254,7 +486,11 @@
 .invoice-item-info p { font-size: var(--font-size-xs); color: var(--text-muted); margin-top: 2px; }
 
 @media (max-width: 768px) {
+  .menu-page-header { flex-direction: column; align-items: stretch; }
+  .menu-search-bar { max-width: 100%; }
   .menu-grid { grid-template-columns: 1fr; }
+  .menu-item-card { padding: var(--space-3); gap: 10px; }
+  .menu-item-media { width: 58px; height: 58px; }
   .active-order-header { flex-direction: column; gap: var(--space-3); }
   .cart-panel { width: 100% !important; right: -100% !important; }
   .cart-panel.open { right: 0 !important; }

@@ -79,11 +79,11 @@ const Notifications = {
     }
 
     this.listEl.innerHTML = this.feed.map((n) => `
-      <div class="notif-item ${n.read ? "" : "unread"}" onclick="Notifications.markAsReadAndNavigate('${n.id}', '${n.relatedOrderId || ""}')">
-        <div class="notif-icon">${n.icon || "🔔"}</div>
+      <div class="notif-item ${n.read ? "" : "unread"}" onclick="Notifications.markAsReadAndNavigate('${escapeHTML(n.id)}', '${escapeHTML(n.relatedOrderId || "")}')">
+        <div class="notif-icon">${escapeHTML(n.icon || "🔔")}</div>
         <div class="notif-content">
-          <div class="notif-msg">${n.message}</div>
-          <div class="notif-time">${formatRelativeTime(n.createdAt)}</div>
+          <div class="notif-msg">${escapeHTML(n.message)}</div>
+          <div class="notif-time">${escapeHTML(formatRelativeTime(n.createdAt))}</div>
         </div>
       </div>
     `).join("");

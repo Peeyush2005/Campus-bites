@@ -67,6 +67,86 @@ function formatCurrency(amount) {
   return `₹${Number(amount).toLocaleString("en-IN")}`;
 }
 
+function toPaise(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100);
+}
+
+function formatPaise(paise) {
+  const p = Number(paise);
+  if (!Number.isFinite(p)) return "₹0";
+  const rupees = p / 100;
+  const isWhole = p % 100 === 0;
+  return `₹${rupees.toLocaleString("en-IN", {
+    minimumFractionDigits: isWhole ? 0 : 2,
+    maximumFractionDigits: 2
+  })}`;
+}
+
+function formatPrice(amount) {
+  return formatPaise(toPaise(amount));
+}
+
+// ─── Menu Schedule & Category Helpers ──────────────────────────
+function _parseHHMMToMinutes(hhmm) {
+  if (typeof hhmm !== "string") return null;
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function getIstMinutesOfDay(nowDate = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(nowDate);
+  const hh = Number(parts.find((p) => p.type === "hour")?.value || 0) % 24;
+  const mm = Number(parts.find((p) => p.type === "minute")?.value || 0);
+  return hh * 60 + mm;
+}
+
+function isMenuItemWithinSchedule(item, nowDate = new Date()) {
+  const sched = item?.schedule;
+  if (!sched || sched.enabled !== true) return true;
+  const startMin = _parseHHMMToMinutes(sched.startTime);
+  const endMin = _parseHHMMToMinutes(sched.endTime);
+  if (startMin === null || endMin === null) return true;
+  const nowMin = getIstMinutesOfDay(nowDate);
+  if (startMin < endMin) {
+    return nowMin >= startMin && nowMin <= endMin;
+  }
+  return nowMin >= startMin || nowMin <= endMin;
+}
+
+function formatScheduleWindow(schedule) {
+  if (!schedule || schedule.enabled !== true || !schedule.startTime || !schedule.endTime) {
+    return "";
+  }
+  return `${schedule.startTime}–${schedule.endTime} IST`;
+}
+
+function normalizeCategories(rawCategories) {
+  if (!Array.isArray(rawCategories)) return [];
+  return rawCategories
+    .map((c, idx) => {
+      if (typeof c === "string") {
+        const name = c.trim();
+        return name ? { id: `cat_${idx + 1}`, name } : null;
+      }
+      if (c && typeof c === "object" && typeof c.name === "string" && c.name.trim()) {
+        return {
+          id: typeof c.id === "string" && c.id.trim() ? c.id.trim() : `cat_${idx + 1}`,
+          name: c.name.trim()
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
 function formatBaseQty(qtyBase, baseUnit) {
   const n = Number(qtyBase || 0);
   if (baseUnit === "g" && n >= 1000) {

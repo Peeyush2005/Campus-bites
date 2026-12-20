@@ -1,18 +1,26 @@
 // ============================================================
-//  Kuksi / CampusBites — js/student.js
-//  Student & Faculty SPA Router, Live Listeners, Active Tokens,
-//  Menu Browsing, and Order History.
+//  Kuksi — js/student.js
+//  Single-restaurant Student & Faculty SPA:
+//  - Menu-first home with live Firestore listeners (onSnapshot)
+//  - Cart reconciliation for price/availability/archive/schedule changes
+//  - Active QR tokens, live order tracking, history, reorder & profile
 // ============================================================
 
 const STUDENT_APP = {
   currentRoute: "home",
   viewContainer: null,
-  activeVendorId: null,
   historyFilter: "all",
   orders: [],
   tokens: [],
+  restaurant: null,
+  menuItems: [],
+  menuSearchQuery: "",
+  _menuLoadedOnce: false,
   _unsubOrders: null,
   _unsubTokens: null,
+  _unsubRestaurant: null,
+  _unsubMenu: null,
+  _scheduleTimer: null,
   _session: null,
 
   async init() {
@@ -57,7 +65,7 @@ const STUDENT_APP = {
   },
 
   startRealtimeListeners(userId) {
-    this.cleanupListeners();
+    this.cleanupUserListeners();
     this._unsubOrders = listenToUserOrders(userId, (orders) => {
       this.orders = orders;
       if (this.currentRoute === "orders" || this.currentRoute === "tokens") {
@@ -73,7 +81,74 @@ const STUDENT_APP = {
     });
   },
 
-  cleanupListeners() {
+  startMenuListeners() {
+    this.stopMenuListeners();
+
+    this._unsubRestaurant = listenToRestaurant((rest) => {
+      this.restaurant = rest;
+      const result = Cart.reconcileWithMenu(this.menuItems, this.restaurant);
+      if (this.currentRoute === "home" || this.currentRoute === "menu") {
+        this.refreshMenuViewSilently();
+      }
+      if (result.newlyUnavailable.length > 0 && this._menuLoadedOnce) {
+        showToast(
+          `Cart updated: ${result.newlyUnavailable.join(", ")} no longer available.`,
+          "warning",
+          4500
+        );
+      }
+    });
+
+    this._unsubMenu = listenToMenuItems((items) => {
+      const wasLoaded = this._menuLoadedOnce;
+      this.menuItems = items;
+      this._menuLoadedOnce = true;
+
+      const result = Cart.reconcileWithMenu(this.menuItems, this.restaurant);
+      if (this.currentRoute === "home" || this.currentRoute === "menu") {
+        this.refreshMenuViewSilently();
+      }
+      if (wasLoaded) {
+        if (result.newlyUnavailable.length > 0) {
+          showToast(
+            `Cart updated: ${result.newlyUnavailable.join(", ")} is no longer available.`,
+            "warning",
+            4500
+          );
+        } else if (result.newlyPriceChanged.length > 0) {
+          const p = result.newlyPriceChanged[0];
+          showToast(
+            `Price updated for ${p.name}: ${formatPaise(p.from)} → ${formatPaise(p.to)}. Confirm in cart.`,
+            "warning",
+            5000
+          );
+        }
+      }
+    });
+
+    this._scheduleTimer = setInterval(() => {
+      if (this.currentRoute !== "home" && this.currentRoute !== "menu") return;
+      Cart.reconcileWithMenu(this.menuItems, this.restaurant);
+      this.refreshMenuViewSilently();
+    }, 30000);
+  },
+
+  stopMenuListeners() {
+    if (typeof this._unsubRestaurant === "function") {
+      this._unsubRestaurant();
+      this._unsubRestaurant = null;
+    }
+    if (typeof this._unsubMenu === "function") {
+      this._unsubMenu();
+      this._unsubMenu = null;
+    }
+    if (this._scheduleTimer) {
+      clearInterval(this._scheduleTimer);
+      this._scheduleTimer = null;
+    }
+  },
+
+  cleanupUserListeners() {
     if (typeof this._unsubOrders === "function") {
       this._unsubOrders();
       this._unsubOrders = null;
@@ -84,6 +159,11 @@ const STUDENT_APP = {
     }
   },
 
+  cleanupListeners() {
+    this.cleanupUserListeners();
+    this.stopMenuListeners();
+  },
+
   updateActiveTokenBadge() {
     const activeCount = this.tokens.filter(
       (t) => t.status === TOKEN_STATUS.ACTIVE || t.status === TOKEN_STATUS.VERIFIED
@@ -92,6 +172,30 @@ const STUDENT_APP = {
       el.textContent = activeCount;
       el.style.display = activeCount > 0 ? "inline-flex" : "none";
     });
+  },
+
+  refreshMenuViewSilently() {
+    if (!this.viewContainer || (this.currentRoute !== "home" && this.currentRoute !== "menu")) {
+      return;
+    }
+    const headerSlot = document.getElementById("menu-header-slot");
+    const bannerSlot = document.getElementById("menu-closed-banner-slot");
+    const tabsSlot = document.getElementById("menu-tabs-slot");
+    const listsSlot = document.getElementById("menu-lists");
+
+    if (!headerSlot || !bannerSlot || !tabsSlot || !listsSlot) {
+      this.viewContainer.innerHTML = this.renderMenuShell();
+      this.bindMenuSearch();
+      initScrollReveal();
+      return;
+    }
+
+    const parts = this.buildMenuSectionsHTML();
+    headerSlot.innerHTML = this.buildRestaurantHeaderHTML();
+    bannerSlot.innerHTML = this.buildClosedBannerHTML();
+    tabsSlot.innerHTML = parts.tabsHTML;
+    listsSlot.innerHTML = parts.listsHTML;
+    this.applyMenuSearchFilter(this.menuSearchQuery);
   },
 
   async refreshCurrentViewSilently() {
@@ -110,12 +214,17 @@ const STUDENT_APP = {
     }
   },
 
-  async navigate(route, params = {}) {
-    this.currentRoute = route;
-    if (params.vendorId) this.activeVendorId = params.vendorId;
+  async navigate(route) {
+    const isMenuRoute = route === "home" || route === "menu";
+    this.currentRoute = isMenuRoute ? "home" : route;
+
+    // Unsubscribe from menu listeners when leaving menu route
+    if (!isMenuRoute) {
+      this.stopMenuListeners();
+    }
 
     document.querySelectorAll("[data-route]").forEach((el) => {
-      if (el.getAttribute("data-route") === route) el.classList.add("active");
+      if (el.getAttribute("data-route") === this.currentRoute) el.classList.add("active");
       else el.classList.remove("active");
     });
 
@@ -123,12 +232,9 @@ const STUDENT_APP = {
 
     let html = "";
     try {
-      switch (route) {
+      switch (this.currentRoute) {
         case "home":
-          html = await this.renderHome();
-          break;
-        case "menu":
-          html = await this.renderMenu();
+          html = await this.renderMenuPage();
           break;
         case "tokens":
           html = await this.renderTokens();
@@ -140,15 +246,21 @@ const STUDENT_APP = {
           html = await this.renderProfile();
           break;
         default:
-          html = await this.renderHome();
+          html = await this.renderMenuPage();
           break;
       }
       this.viewContainer.innerHTML = html;
       initScrollReveal();
 
-      if (route === "menu") this.bindMenuSearch();
-      if (route === "profile") this.bindProfileTabs();
-      if (route === "orders" || route === "tokens") await this.renderQRCodes();
+      if (this.currentRoute === "home") {
+        this.bindMenuSearch();
+        this.applyMenuSearchFilter(this.menuSearchQuery);
+        this.startMenuListeners();
+      }
+      if (this.currentRoute === "profile") this.bindProfileTabs();
+      if (this.currentRoute === "orders" || this.currentRoute === "tokens") {
+        await this.renderQRCodes();
+      }
     } catch (e) {
       console.error(e);
       this.viewContainer.innerHTML = `<div class="empty-state"><div class="empty-icon">⚠️</div><h3>Oops!</h3><p>Could not load the page. Please try again.</p></div>`;
@@ -156,7 +268,7 @@ const STUDENT_APP = {
   },
 
   async renderPage() {
-    await this.navigate(this.currentRoute, { vendorId: this.activeVendorId });
+    await this.navigate(this.currentRoute);
   },
 
   async renderQRCodes() {
@@ -189,189 +301,278 @@ const STUDENT_APP = {
     }
   },
 
-  // ─── HOME View ───────────────────────────────────────────────
-  async renderHome() {
-    const vendors = await DB.getVendors();
-    vendors.sort((a, b) => {
-      if (a.isOpen === b.isOpen) return (a.distanceNum || 0) - (b.distanceNum || 0);
-      return a.isOpen ? -1 : 1;
-    });
+  // ─── MENU (Home) View ────────────────────────────────────────
+  async renderMenuPage() {
+    const [restaurant, items] = await Promise.all([
+      DB.getRestaurant(),
+      DB.getMenuItems(RESTAURANT_ID)
+    ]);
+    this.restaurant = restaurant;
+    this.menuItems = items;
+    this._menuLoadedOnce = true;
+
+    Cart.reconcileWithMenu(this.menuItems, this.restaurant);
+    return this.renderMenuShell();
+  },
+
+  buildRestaurantHeaderHTML() {
+    const r = this.restaurant;
+    const name = r?.name || RESTAURANT_NAME;
+    const isClosed = !r || r.isOpen !== true;
+    const metaParts = [];
+
+    if (r?.reviewCount > 0 && Number(r?.rating) > 0) {
+      metaParts.push(`<span class="restaurant-meta-pill">★ ${Number(r.rating).toFixed(1)} (${Number(r.reviewCount)})</span>`);
+    }
+    if (Number(r?.prepTimeMin) > 0) {
+      metaParts.push(`<span class="restaurant-meta-pill">⏱ ~${Number(r.prepTimeMin)} min</span>`);
+    }
+    if (r?.hours && String(r.hours).trim()) {
+      metaParts.push(`<span class="restaurant-meta-pill">🕒 ${escapeHTML(r.hours)}</span>`);
+    }
+    if (r?.address && String(r.address).trim()) {
+      metaParts.push(`<span class="restaurant-meta-pill">📍 ${escapeHTML(r.address)}</span>`);
+    }
+    if (r?.phone && String(r.phone).trim()) {
+      metaParts.push(`<span class="restaurant-meta-pill">📞 ${escapeHTML(r.phone)}</span>`);
+    }
+
+    const logoHtml =
+      r?.logo && String(r.logo).trim()
+        ? `<img src="${escapeHTML(r.logo)}" alt="${escapeHTML(name)}" class="restaurant-logo-img" onerror="this.style.display='none';" />`
+        : `<span class="restaurant-wordmark-mark" aria-hidden="true">${escapeHTML(r?.emoji || "🍽️")}</span>`;
 
     return `
-      <div class="page-header" data-reveal>
-        <h1 class="page-title">Campus Vendors</h1>
-        <p class="page-subtitle">Browse daily menus, check availability, and pre-order</p>
-      </div>
-
-      <div class="vendors-grid">
-        ${vendors
-          .map((v) => {
-            const crowd = getCrowdLevel(v.orderCount || 0);
-            return `
-            <a href="#" onclick="STUDENT_APP.navigate('menu', {vendorId:'${escapeHTML(v.vendorId)}'}); return false;" class="vendor-card" data-reveal>
-              <div class="vendor-card-cover" style="background:${escapeHTML(v.coverColor || "#0B3C6D")}; color:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative;">
-                ${
-                  v.logo
-                    ? `<img src="${escapeHTML(v.logo)}" alt="${escapeHTML(v.name)}" style="width:100%; height:100%; object-fit:contain; padding:10px; position:absolute; z-index:2; background:${escapeHTML(v.coverColor || "#0B3C6D")}" onerror="this.style.opacity='0';" />`
-                    : ""
-                }
-                <span style="font-size:48px; position:relative; z-index:1">${escapeHTML(v.emoji || "🏪")}</span>
-                ${!v.isOpen ? `<div class="closed-banner" style="z-index:3">CLOSED</div>` : ""}
-              </div>
-              <div class="vendor-card-body">
-                <h3 class="vendor-card-name">${escapeHTML(v.name)}</h3>
-                <p class="vendor-card-type truncate">${escapeHTML(v.type)}</p>
-                <div class="vendor-meta">
-                  <div class="vendor-meta-item">📍 ${escapeHTML(v.distance)}</div>
-                  <div class="vendor-meta-item">⏱ ${escapeHTML(v.prepTime)}</div>
-                </div>
-                <div class="flex justify-between items-center mt-4">
-                  <div class="vendor-rating">
-                    <span class="star">★</span> ${Number(v.rating || 0).toFixed(1)} <span style="font-weight:400;color:var(--text-light);font-size:12px">(${Number(v.reviewCount || 0)})</span>
-                  </div>
-                  ${
-                    v.isOpen
-                      ? `<div class="badge" style="background:${crowd.color}; color:${crowd.text}">Crowd: ${crowd.label}</div>`
-                      : `<div class="badge badge-error">Closed Now</div>`
-                  }
-                </div>
-              </div>
-            </a>
-          `;
-          })
-          .join("")}
+      <div class="restaurant-hero-identity">
+        <div class="restaurant-logo-box">${logoHtml}</div>
+        <div style="min-width:0">
+          <div class="restaurant-title-row">
+            <h1 class="page-title" style="margin-bottom:0">${escapeHTML(name)}</h1>
+            <span class="badge ${isClosed ? "badge-error" : "badge-success"}" id="restaurant-status-badge">${isClosed ? "CLOSED" : "OPEN"}</span>
+          </div>
+          ${metaParts.length > 0 ? `<div class="restaurant-meta-row">${metaParts.join("")}</div>` : `<p class="page-subtitle" style="margin-top:4px">Freshly prepared to order</p>`}
+        </div>
       </div>
     `;
   },
 
-  // ─── MENU View ───────────────────────────────────────────────
-  async renderMenu() {
-    if (!this.activeVendorId) return this.renderHome();
-
-    const vendor = await DB.getVendor(this.activeVendorId);
-    if (!vendor) return this.renderHome();
-
-    const items = await DB.getMenuItems(this.activeVendorId);
-    const menuMap = {};
-    items.forEach((i) => {
-      if (!menuMap[i.category]) menuMap[i.category] = [];
-      menuMap[i.category].push(i);
-    });
-
-    const categories = Array.isArray(vendor.categories) && vendor.categories.length
-      ? vendor.categories
-      : Object.keys(menuMap);
-    // Include any extra categories added dynamically
-    Object.keys(menuMap).forEach((cat) => {
-      if (!categories.includes(cat)) categories.push(cat);
-    });
-
-    const isClosed = !vendor.isOpen;
-
-    return `
-      <div class="page-header flex justify-between items-start" data-reveal style="flex-wrap:wrap; gap:16px">
-        <div>
-          <button class="btn btn-ghost btn-sm mb-2" onclick="STUDENT_APP.navigate('home')">← Back to Vendors</button>
-          <div style="display:flex;align-items:center;gap:12px">
-             <div style="font-size:32px; width:48px; height:48px; display:flex; align-items:center; justify-content:center; background:${escapeHTML(vendor.coverColor || "#0B3C6D")}; border-radius:8px; overflow:hidden;">
-                ${vendor.logo ? `<img src="${escapeHTML(vendor.logo)}" alt="${escapeHTML(vendor.name)}" style="width:80%; height:80%; object-fit:contain" />` : escapeHTML(vendor.emoji || "🏪")}
-             </div>
-             <div>
-                <h1 class="page-title" style="margin-bottom:0">${escapeHTML(vendor.name)} ${isClosed ? `<span class="badge badge-error ml-2" style="font-size:12px;vertical-align:middle">CLOSED</span>` : ""}</h1>
-                <p class="page-subtitle">${escapeHTML(vendor.type)} • 📍 ${escapeHTML(vendor.distance)} • ⭐️ ${Number(vendor.rating || 0).toFixed(1)}</p>
-             </div>
+  buildClosedBannerHTML() {
+    if (!this.restaurant || this.restaurant.isOpen !== true) {
+      const reason = this.restaurant?.closedReason
+        ? ` ${escapeHTML(this.restaurant.closedReason)}`
+        : "";
+      const reopen = this.restaurant?.reopenTime
+        ? ` Reopens at ${escapeHTML(this.restaurant.reopenTime)}.`
+        : "";
+      return `
+        <div class="closed-state-banner" id="restaurant-closed-banner" role="alert">
+          <div>
+            <strong>${escapeHTML(this.restaurant?.name || RESTAURANT_NAME)} is currently closed.</strong>
+            <p style="font-size:13px; margin-top:4px">You can browse the menu, but ordering is disabled right now.${reason}${reopen}</p>
           </div>
         </div>
+      `;
+    }
+    return "";
+  },
 
-        <div class="search-bar" style="max-width:300px">
-          <span class="search-icon">🔍</span>
-          <input type="text" id="menu-search" placeholder="Search menu..." />
+  buildMenuItemCardHTML(item, isClosed) {
+    const withinSchedule = isMenuItemWithinSchedule(item);
+    const isSoldOut = item.available !== true;
+    const canOrder = !isClosed && !isSoldOut && withinSchedule;
+    const scheduleWindow = formatScheduleWindow(item.schedule);
+    const safeId = escapeHTML(item.id);
+    const searchText = escapeHTML(`${item.name || ""} ${item.description || ""} ${item.category || ""}`.toLowerCase());
+
+    const mediaHtml = item.photoUrl
+      ? `<img src="${escapeHTML(item.photoUrl)}" alt="${escapeHTML(item.name)}" class="menu-item-photo" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" /><div class="menu-item-emoji-inner" style="display:none">${escapeHTML(item.emoji || "🍽️")}</div>`
+      : `<div class="menu-item-emoji-inner">${escapeHTML(item.emoji || "🍽️")}</div>`;
+
+    const badges = [];
+    if (item.isSpecial === true) {
+      badges.push(`<span class="badge menu-badge-special">★ Today's Special</span>`);
+    }
+    if (scheduleWindow) {
+      badges.push(`<span class="badge menu-badge-schedule">🕒 ${escapeHTML(scheduleWindow)}</span>`);
+    }
+    if (Number(item.prepTime) > 0) {
+      badges.push(`<span class="menu-prep-time">⏱ ${Number(item.prepTime)}m</span>`);
+    }
+
+    let actionHtml = "";
+    if (isClosed) {
+      actionHtml = `<span class="badge badge-error menu-action-badge">Closed</span>`;
+    } else if (isSoldOut) {
+      actionHtml = `<span class="badge badge-error menu-action-badge">Sold Out</span>`;
+    } else if (!withinSchedule) {
+      actionHtml = `<span class="badge menu-badge-offhours menu-action-badge">Off Hours</span>`;
+    } else {
+      actionHtml = `<button class="qty-btn menu-add-btn" aria-label="Add ${escapeHTML(item.name)} to cart" data-add-item-id="${safeId}" onclick="STUDENT_APP.addItemToCart('${safeId}')">+</button>`;
+    }
+
+    return `
+      <div class="menu-item-card ${!canOrder ? "unavailable" : ""}" data-search-item data-search-text="${searchText}" data-item-id="${safeId}">
+        ${!isClosed && isSoldOut ? `<div class="oos-badge">Sold Out</div>` : ""}
+        <div class="menu-item-media">${mediaHtml}</div>
+        <div class="menu-item-info">
+          <h4 class="menu-item-name">${escapeHTML(item.name)}</h4>
+          ${item.description ? `<p class="menu-item-desc">${escapeHTML(item.description)}</p>` : ""}
+          ${badges.length > 0 ? `<div class="menu-item-badges">${badges.join("")}</div>` : ""}
+          <div class="menu-item-price">${formatPrice(item.price)}</div>
         </div>
-      </div>
-
-      ${
-        isClosed
-          ? `
-        <div class="active-order-banner" style="background:var(--error-bg);color:var(--error);margin-bottom:24px" data-reveal>
-          <h3 style="margin-bottom:4px">This shop is currently closed.</h3>
-          <p style="font-size:14px">You can browse the menu, but ordering is disabled right now.</p>
-        </div>
-      `
-          : ""
-      }
-
-      <div class="category-tabs" data-reveal>
-        ${categories
-          .filter((c) => (menuMap[c] || []).length > 0)
-          .map(
-            (c, i) => `
-          <div class="tab-btn ${i === 0 ? "active" : ""}" onclick="document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active')); this.classList.add('active'); document.getElementById('cat-${c.replace(/[^a-zA-Z0-9]/g, "")}')?.scrollIntoView({behavior:'smooth', block:'start'})">${escapeHTML(c)}</div>
-        `
-          )
-          .join("")}
-      </div>
-
-      <div id="menu-lists">
-        ${categories
-          .map((cat) => {
-            const catItems = menuMap[cat] || [];
-            if (catItems.length === 0) return "";
-            return `
-            <div class="category-section" id="cat-${cat.replace(/[^a-zA-Z0-9]/g, "")}" data-reveal>
-              <h3 class="category-title">${escapeHTML(cat)} <span class="category-count">${catItems.length}</span></h3>
-              <div class="menu-grid">
-                ${catItems
-                  .map((item) => {
-                    const canOrder = item.available === true && !isClosed;
-                    const itemPayload = JSON.stringify({
-                      id: item.id,
-                      name: item.name,
-                      price: item.price,
-                      emoji: item.emoji || "🍽️"
-                    }).replace(/'/g, "&#39;");
-                    return `
-                  <div class="menu-item-card ${!canOrder ? "unavailable" : ""}" data-search-item>
-                    ${!item.available && !isClosed ? `<div class="oos-badge">Sold Out</div>` : ""}
-                    <div class="menu-item-emoji">${escapeHTML(item.emoji || "🍽️")}</div>
-                    <div class="menu-item-info">
-                      <h4 class="menu-item-name">${escapeHTML(item.name)}</h4>
-                      <p class="menu-item-category">${escapeHTML(item.category)}</p>
-                      <div class="menu-item-price">₹${Number(item.price)}</div>
-                    </div>
-                    ${
-                      canOrder
-                        ? `<button class="qty-btn" style="align-self:center" aria-label="Add ${escapeHTML(item.name)} to cart" onclick='Cart.add(${itemPayload}, "${escapeHTML(vendor.vendorId)}", "${escapeHTML(vendor.name)}")'>+</button>`
-                        : `<span class="badge badge-error" style="align-self:center">${isClosed ? "Closed" : "Unavailable"}</span>`
-                    }
-                  </div>
-                `;
-                  })
-                  .join("")}
-              </div>
-            </div>
-          `;
-          })
-          .join("")}
+        <div class="menu-item-action">${actionHtml}</div>
       </div>
     `;
+  },
+
+  buildMenuSectionsHTML() {
+    const isClosed = !this.restaurant || this.restaurant.isOpen !== true;
+    const items = Array.isArray(this.menuItems) ? this.menuItems : [];
+
+    if (items.length === 0) {
+      return {
+        tabsHTML: "",
+        listsHTML: `
+          <div class="empty-state">
+            <div class="empty-icon">🍽️</div>
+            <h3>Menu is being updated</h3>
+            <p>Check back shortly for today's offerings from ${escapeHTML(RESTAURANT_NAME)}.</p>
+          </div>
+        `
+      };
+    }
+
+    const menuMap = new Map();
+    for (const item of items) {
+      const catName = String(item.category || "Menu").trim() || "Menu";
+      if (!menuMap.has(catName)) menuMap.set(catName, []);
+      menuMap.get(catName).push(item);
+    }
+
+    const orderedCategories = normalizeCategories(this.restaurant?.categories).map((c) => c.name);
+    for (const catName of menuMap.keys()) {
+      if (!orderedCategories.includes(catName)) orderedCategories.push(catName);
+    }
+    const visibleCategories = orderedCategories.filter((c) => (menuMap.get(c) || []).length > 0);
+    const specials = items.filter((i) => i.isSpecial === true);
+
+    const tabs = [];
+    if (specials.length > 0) {
+      tabs.push({ id: "specials", label: "★ Specials" });
+    }
+    visibleCategories.forEach((cat, idx) => {
+      tabs.push({ id: `cat-${idx}-${cat.replace(/[^a-zA-Z0-9]/g, "")}`, label: cat });
+    });
+
+    const tabsHTML = tabs
+      .map(
+        (t, i) => `
+          <button type="button" class="tab-btn ${i === 0 ? "active" : ""}" onclick="STUDENT_APP.scrollToCategory(this, '${escapeHTML(t.id)}')">${escapeHTML(t.label)}</button>
+        `
+      )
+      .join("");
+
+    let listsHTML = "";
+    if (specials.length > 0) {
+      listsHTML += `
+        <div class="category-section" id="specials">
+          <h3 class="category-title"><span>★ Today's Specials</span> <span class="category-count">${specials.length}</span></h3>
+          <div class="menu-grid">
+            ${specials.map((item) => this.buildMenuItemCardHTML(item, isClosed)).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    visibleCategories.forEach((cat, idx) => {
+      const catItems = menuMap.get(cat) || [];
+      const secId = `cat-${idx}-${cat.replace(/[^a-zA-Z0-9]/g, "")}`;
+      listsHTML += `
+        <div class="category-section" id="${escapeHTML(secId)}">
+          <h3 class="category-title"><span>${escapeHTML(cat)}</span> <span class="category-count">${catItems.length}</span></h3>
+          <div class="menu-grid">
+            ${catItems.map((item) => this.buildMenuItemCardHTML(item, isClosed)).join("")}
+          </div>
+        </div>
+      `;
+    });
+
+    listsHTML += `
+      <div class="empty-state" id="menu-no-results" style="display:none">
+        <div class="empty-icon">🔍</div>
+        <h3>No matching items</h3>
+        <p>Try a different search term.</p>
+      </div>
+    `;
+
+    return { tabsHTML, listsHTML };
+  },
+
+  renderMenuShell() {
+    const parts = this.buildMenuSectionsHTML();
+    return `
+      <div class="page-header menu-page-header">
+        <div id="menu-header-slot">${this.buildRestaurantHeaderHTML()}</div>
+        <div class="search-bar menu-search-bar">
+          <span class="search-icon">🔍</span>
+          <input type="text" id="menu-search" placeholder="Search menu..." value="${escapeHTML(this.menuSearchQuery)}" aria-label="Search menu" />
+        </div>
+      </div>
+
+      <div id="menu-closed-banner-slot">${this.buildClosedBannerHTML()}</div>
+
+      <div class="category-tabs" id="menu-tabs-slot">${parts.tabsHTML}</div>
+
+      <div id="menu-lists">${parts.listsHTML}</div>
+    `;
+  },
+
+  scrollToCategory(btn, sectionId) {
+    document.querySelectorAll("#menu-tabs-slot .tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  },
+
+  addItemToCart(itemId) {
+    const item = this.menuItems.find((i) => i.id === itemId);
+    if (!item) {
+      showToast("This item is no longer available.", "error");
+      return;
+    }
+    Cart.add(item, 1);
   },
 
   bindMenuSearch() {
     const input = document.getElementById("menu-search");
     if (!input) return;
     input.addEventListener("input", (e) => {
-      const txt = e.target.value.toLowerCase();
-      document.querySelectorAll("[data-search-item]").forEach((el) => {
-        const name = el.querySelector(".menu-item-name").textContent.toLowerCase();
-        el.style.display = name.includes(txt) ? "" : "none";
-      });
-      document.querySelectorAll(".category-section").forEach((sec) => {
-        const hasVisible = Array.from(sec.querySelectorAll("[data-search-item]")).some(
-          (el) => el.style.display !== "none"
-        );
-        sec.style.display = hasVisible ? "" : "none";
-      });
+      this.menuSearchQuery = e.target.value;
+      this.applyMenuSearchFilter(this.menuSearchQuery);
     });
+  },
+
+  applyMenuSearchFilter(query) {
+    const txt = String(query || "").trim().toLowerCase();
+    let totalVisible = 0;
+
+    document.querySelectorAll("#menu-lists [data-search-item]").forEach((el) => {
+      const hay = el.getAttribute("data-search-text") || el.textContent.toLowerCase();
+      const match = !txt || hay.includes(txt);
+      el.style.display = match ? "" : "none";
+      if (match) totalVisible++;
+    });
+
+    document.querySelectorAll("#menu-lists .category-section").forEach((sec) => {
+      const hasVisible = Array.from(sec.querySelectorAll("[data-search-item]")).some(
+        (el) => el.style.display !== "none"
+      );
+      sec.style.display = hasVisible ? "" : "none";
+    });
+
+    const emptyEl = document.getElementById("menu-no-results");
+    if (emptyEl) {
+      emptyEl.style.display = txt && totalVisible === 0 ? "" : "none";
+    }
   },
 
   // ─── ACTIVE TOKENS View ──────────────────────────────────────
@@ -440,7 +641,7 @@ const STUDENT_APP = {
     for (const o of activeOrders) {
       if (o.status !== ORDER_STATUS.READY && o.status !== ORDER_STATUS.VERIFIED) {
         o._qPos = QueueManager.getQueuePosition(o);
-        o._qWait = await QueueManager.getWaitTimeStr(o.vendorId, o._qPos);
+        o._qWait = await QueueManager.getWaitTimeStr(o._qPos);
       }
     }
 
@@ -468,7 +669,7 @@ const STUDENT_APP = {
         <div class="empty-state mb-8" data-reveal style="padding:32px 20px">
           <div class="empty-icon text-muted">🍽️</div>
           <h3>No active orders</h3>
-          <button class="btn btn-primary mt-3" onclick="STUDENT_APP.navigate('home')">Browse Vendors</button>
+          <button class="btn btn-primary mt-3" onclick="STUDENT_APP.navigate('home')">Browse Menu</button>
         </div>
       `;
     }
@@ -509,7 +710,7 @@ const STUDENT_APP = {
         <div class="history-card" data-reveal>
           <div class="history-header">
             <div>
-              <div class="history-title">${escapeHTML(o.vendorEmoji || "🏪")} ${escapeHTML(o.vendorName)}</div>
+              <div class="history-title">${escapeHTML(o.vendorName || RESTAURANT_NAME)}</div>
               <div class="history-date">${formatDateTime(o.createdAt)} • ${escapeHTML(o.orderId)}</div>
             </div>
             ${statusBadgeHTML(o.status)}
@@ -526,12 +727,12 @@ const STUDENT_APP = {
           }
           ${
             o.refundAmount > 0
-              ? `<div style="font-size:12px; color:var(--info); margin-bottom:8px">Refunded: ₹${Number(o.refundAmount)} (${Number(o.refundPct || 0)}%)${o.refundRef ? ` • Ref: <code>${escapeHTML(o.refundRef)}</code>` : ""}</div>`
+              ? `<div style="font-size:12px; color:var(--info); margin-bottom:8px">Refunded: ${formatPrice(o.refundAmount)} (${Number(o.refundPct || 0)}%)${o.refundRef ? ` • Ref: <code>${escapeHTML(o.refundRef)}</code>` : ""}</div>`
               : ""
           }
 
           <div class="history-footer">
-            <div class="history-total">₹${Number(o.totalAmount)}</div>
+            <div class="history-total">${formatPrice(o.totalAmount)}</div>
             ${o.paperTokenNumber ? `<span class="badge badge-primary">Paper Token #${escapeHTML(o.paperTokenNumber)}</span>` : ""}
           </div>
 
@@ -544,7 +745,7 @@ const STUDENT_APP = {
             }
             ${
               canReview
-                ? `<button class="btn btn-accent btn-sm" onclick="Reviews.openReviewModal('${escapeHTML(o.id)}','${escapeHTML(o.vendorId)}','${escapeHTML(o.vendorName)}')">⭐ Rate &amp; Review</button>`
+                ? `<button class="btn btn-accent btn-sm" onclick="Reviews.openReviewModal('${escapeHTML(o.id)}')">⭐ Rate &amp; Review</button>`
                 : ""
             }
           </div>
@@ -563,22 +764,27 @@ const STUDENT_APP = {
   async reorder(orderId) {
     const o = await DB.getOrder(orderId);
     if (!o) return;
-    const v = await DB.getVendor(o.vendorId);
-    if (!v || !v.isOpen) {
-      return showToast("This vendor is currently closed. Cannot reorder.", "error");
+    const [rest, menuItems] = await Promise.all([
+      DB.getRestaurant(),
+      DB.getMenuItems(RESTAURANT_ID)
+    ]);
+    if (!rest || rest.isOpen !== true) {
+      return showToast(`${RESTAURANT_NAME} is currently closed. Cannot reorder right now.`, "error");
     }
 
-    const menuItems = await DB.getMenuItems(o.vendorId);
     const menuById = new Map(menuItems.map((m) => [m.id, m]));
-
     const availableItems = [];
-    const unavailableNames = [];
+    const skippedNames = [];
+    let hasPriceDiff = false;
+
     for (const item of o.items || []) {
       const fresh = menuById.get(item.id);
-      if (fresh && fresh.available === true) {
-        availableItems.push({ fresh, qty: item.qty });
+      if (fresh && fresh.available === true && isMenuItemWithinSchedule(fresh)) {
+        const oldPaise = toPaise(item.price);
+        if (oldPaise > 0 && oldPaise !== toPaise(fresh.price)) hasPriceDiff = true;
+        availableItems.push({ fresh, qty: item.qty, oldPaise });
       } else {
-        unavailableNames.push(item.name);
+        skippedNames.push(item.name);
       }
     }
 
@@ -587,22 +793,27 @@ const STUDENT_APP = {
     }
 
     Cart.clear();
+    Cart.restaurantOpen = rest.isOpen === true;
+    Cart.restaurantName = rest.name || RESTAURANT_NAME;
+
     for (const entry of availableItems) {
-      await Cart.add(
-        {
-          id: entry.fresh.id,
-          name: entry.fresh.name,
-          price: entry.fresh.price,
-          emoji: entry.fresh.emoji || "🍽️"
-        },
-        o.vendorId,
-        v.name,
-        entry.qty
-      );
+      await Cart.add(entry.fresh, entry.qty, {
+        previousPricePaise: entry.oldPaise > 0 ? entry.oldPaise : null,
+        silent: true,
+        autoOpen: false
+      });
     }
 
-    if (unavailableNames.length > 0) {
-      showToast(`Skipped sold-out items: ${unavailableNames.join(", ")}`, "warning", 4500);
+    if (skippedNames.length > 0 && hasPriceDiff) {
+      showToast(
+        `Skipped unavailable items (${skippedNames.join(", ")}). Some prices changed — confirm in cart.`,
+        "warning",
+        5000
+      );
+    } else if (skippedNames.length > 0) {
+      showToast(`Skipped unavailable items: ${skippedNames.join(", ")}`, "warning", 4500);
+    } else if (hasPriceDiff) {
+      showToast("Items added at current prices. Please confirm the updated total in cart.", "warning", 4500);
     } else {
       showToast("Reordered! Proceed to cart to checkout.", "success");
     }
@@ -621,8 +832,8 @@ const STUDENT_APP = {
         (o) => `
       <div class="invoice-item">
          <div class="invoice-item-info">
-            <h4>${escapeHTML(o.vendorName)}</h4>
-            <p>${formatDate(o.createdAt)} • ₹${Number(o.totalAmount)} • ${escapeHTML(o.orderId)}</p>
+            <h4>${escapeHTML(o.vendorName || RESTAURANT_NAME)}</h4>
+            <p>${formatDate(o.createdAt)} • ${formatPrice(o.totalAmount)} • ${escapeHTML(o.orderId)}</p>
          </div>
          <button class="btn btn-outline btn-icon" onclick="InvoiceGenerator.downloadPDF('${escapeHTML(o.id)}')" aria-label="Download">⬇️</button>
       </div>

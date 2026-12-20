@@ -5,11 +5,28 @@
 // ============================================================
 
 const Payment = {
-  async checkout({ vendorId, items, timeSlot, paymentMethod = "razorpay", userData = null }) {
-    // 1. Create server-validated order + Razorpay order
+  async checkout({
+    vendorId = RESTAURANT_ID,
+    items,
+    expectedTotalPaise = null,
+    timeSlot,
+    paymentMethod = "razorpay",
+    userData = null
+  }) {
+    // 1. Create server-validated order + Razorpay order (with integer-paise guard)
+    const payloadItems = items.map((i) => ({
+      id: i.id,
+      qty: Number(i.qty),
+      expectedPricePaise: Number.isInteger(i.pricePaise) ? i.pricePaise : toPaise(i.price)
+    }));
+    const computedExpectedPaise = Number.isInteger(expectedTotalPaise)
+      ? expectedTotalPaise
+      : payloadItems.reduce((sum, i) => sum + i.expectedPricePaise * i.qty, 0);
+
     const orderRes = await callFunction("createPaymentOrder", {
-      vendorId,
-      items: items.map((i) => ({ id: i.id, qty: i.qty })),
+      vendorId: vendorId || RESTAURANT_ID,
+      items: payloadItems,
+      expectedTotalPaise: computedExpectedPaise,
       timeSlot,
       paymentMethod
     });

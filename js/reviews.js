@@ -1,19 +1,19 @@
 // ============================================================
-//  CampusBites — js/reviews.js
-//  Submit and fetch reviews, verified purchase checks
+//  Kuksi — js/reviews.js
+//  Submit and fetch restaurant reviews, verified purchase checks
 // ============================================================
 
 const Reviews = {
   // Renders the review modal content
-  openReviewModal(orderId, vendorId, vendorName) {
+  openReviewModal(orderId) {
+    const safeOrderId = escapeHTML(orderId);
     const html = `
       <div style="text-align:center; margin-bottom:var(--space-4)">
-        <p>How was your meal from <strong>${vendorName}</strong>?</p>
+        <p>How was your meal from <strong>${escapeHTML(RESTAURANT_NAME)}</strong>?</p>
       </div>
       
-      <form id="review-form" onsubmit="Reviews.submitReview(event, '${orderId}', '${vendorId}')">
-        <input type="hidden" name="orderId" value="${orderId}">
-        <input type="hidden" name="vendorId" value="${vendorId}">
+      <form id="review-form" onsubmit="Reviews.submitReview(event, '${safeOrderId}')">
+        <input type="hidden" name="orderId" value="${safeOrderId}">
         
         <div class="form-group">
           <label>Food Quality</label>
@@ -49,7 +49,7 @@ const Reviews = {
     openModal('review-modal');
   },
 
-  async submitReview(e, orderId, vendorId) {
+  async submitReview(e, orderId) {
     e.preventDefault();
     const form = e.target;
     const session = getSession();
@@ -62,7 +62,7 @@ const Reviews = {
     const review = {
       userId: session.userId,
       userName: session.name,
-      vendorId: vendorId,
+      vendorId: RESTAURANT_ID,
       orderId: orderId,
       rating: avg,
       metrics: { food, speed, value },
@@ -71,11 +71,11 @@ const Reviews = {
       createdAt: new Date().toISOString()
     };
 
-    await DB.addReview(review);
+    const reviewId = await DB.addReview(review);
 
     // Tag the order locally so we don't show the Review button again for this order
     const flags = JSON.parse(localStorage.getItem(`cb_reviewed_${session.userId}`) || "{}");
-    flags[orderId] = review.id;
+    flags[orderId] = reviewId;
     localStorage.setItem(`cb_reviewed_${session.userId}`, JSON.stringify(flags));
 
     closeModal('review-modal');

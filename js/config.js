@@ -116,18 +116,32 @@ const DB = {
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   },
 
-  async getVendor(vendorId) {
+  async getRestaurant() {
+    return this.getVendor(RESTAURANT_ID);
+  },
+
+  async getVendor(vendorId = RESTAURANT_ID) {
     initFirebase();
-    const snap = await db.collection("vendors").doc(vendorId).get();
+    const snap = await db.collection("vendors").doc(vendorId || RESTAURANT_ID).get();
     return snap.exists ? { id: snap.id, ...snap.data() } : null;
   },
 
-  async getMenuItems(vendorId) {
+  async getMenuItems(vendorId = RESTAURANT_ID, includeArchived = false) {
     initFirebase();
-    const snap = await db.collection("menuItems")
-      .where("vendorId", "==", vendorId)
-      .get();
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    let q = db.collection("menuItems")
+      .where("vendorId", "==", vendorId || RESTAURANT_ID);
+    if (!includeArchived) {
+      q = q.where("archived", "==", false);
+    }
+    const snap = await q.get();
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    items.sort((a, b) => {
+      const sa = Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : 0;
+      const sb = Number.isFinite(Number(b.sortOrder)) ? Number(b.sortOrder) : 0;
+      if (sa !== sb) return sa - sb;
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+    return items;
   },
 
   async getAllMenuItems() {
@@ -292,6 +306,42 @@ function listenToOrder(orderId, callback) {
   return db.collection("orders").doc(orderId).onSnapshot((snap) => {
     if (snap.exists) callback({ id: snap.id, ...snap.data() });
   });
+}
+
+function listenToRestaurant(callback, onError = null) {
+  initFirebase();
+  return db.collection("vendors").doc(RESTAURANT_ID).onSnapshot(
+    (snap) => {
+      callback(snap.exists ? { id: snap.id, ...snap.data() } : null);
+    },
+    (err) => {
+      console.warn("listenToRestaurant error:", err.message);
+      if (onError) onError(err);
+    }
+  );
+}
+
+function listenToMenuItems(callback, onError = null) {
+  initFirebase();
+  return db.collection("menuItems")
+    .where("vendorId", "==", RESTAURANT_ID)
+    .where("archived", "==", false)
+    .onSnapshot(
+      (snap) => {
+        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        items.sort((a, b) => {
+          const sa = Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : 0;
+          const sb = Number.isFinite(Number(b.sortOrder)) ? Number(b.sortOrder) : 0;
+          if (sa !== sb) return sa - sb;
+          return String(a.name || "").localeCompare(String(b.name || ""));
+        });
+        callback(items);
+      },
+      (err) => {
+        console.warn("listenToMenuItems error:", err.message);
+        if (onError) onError(err);
+      }
+    );
 }
 
 function listenToUserOrders(userId, callback, onError = null) {

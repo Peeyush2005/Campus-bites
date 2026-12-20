@@ -20,32 +20,56 @@ window.processCheckout = async () => {
     return showToast("Your cart is empty. Add items before ordering.", "error");
   }
 
-  const vendorId = Cart.vendorId;
-  const total = Cart.getTotal();
+  if (Cart.restaurantOpen === false) {
+    Cart.render();
+    return showToast(`${RESTAURANT_NAME} is currently closed. Please try again later.`, "error");
+  }
+
+  if (Cart.hasUnavailableItems()) {
+    Cart.render();
+    return showToast("Remove unavailable items before placing your order.", "error");
+  }
+
+  if (Cart.hasUnacknowledgedPriceChange()) {
+    Cart.acknowledgePriceChanges();
+    return;
+  }
+
+  const expectedTotalPaise = Cart.getTotalPaise();
+  const totalStr = formatPaise(expectedTotalPaise);
   const method = window._selectedPayMethod || "razorpay";
 
   btn.disabled = true;
   btn.innerHTML = `<span class="loader-spinner" style="width:20px;height:20px;border-width:2px;display:inline-block"></span> Processing...`;
 
   try {
-    const vendorInfo = await DB.getVendor(vendorId);
-    if (!vendorInfo || !vendorInfo.isOpen) {
-      throw new Error("This vendor is currently closed. Please try again later.");
-    }
+    const [restaurantInfo, currentMenuItems] = await Promise.all([
+      DB.getRestaurant(),
+      DB.getMenuItems(RESTAURANT_ID)
+    ]);
 
-    const currentMenuItems = await DB.getMenuItems(vendorId);
-    const allAvailable = Cart.items.every((cartItem) => {
-      const freshItem = currentMenuItems.find((m) => m.id === cartItem.id);
-      return freshItem && freshItem.available === true;
-    });
-    if (!allAvailable) {
-      throw new Error("Some items in your cart are no longer available.");
+    const reconciliation = Cart.reconcileWithMenu(currentMenuItems, restaurantInfo);
+    if (!restaurantInfo || restaurantInfo.isOpen !== true) {
+      Cart.render();
+      showToast(`${RESTAURANT_NAME} is currently closed. Please try again later.`, "error");
+      return;
+    }
+    if (reconciliation.unavailableCount > 0) {
+      Cart.render();
+      showToast("Some items in your cart are no longer available. Please review your cart.", "warning", 4500);
+      return;
+    }
+    if (reconciliation.priceChangedCount > 0 || Cart.hasUnacknowledgedPriceChange()) {
+      Cart.render();
+      showToast("Prices changed while your cart was open. Please confirm the updated total.", "warning", 4500);
+      return;
     }
 
     const user = await DB.getUser(session.userId);
     const result = await Payment.checkout({
-      vendorId,
+      vendorId: RESTAURANT_ID,
       items: Cart.items,
+      expectedTotalPaise: Cart.getTotalPaise(),
       timeSlot: window._selectedSlot,
       paymentMethod: method,
       userData: user
@@ -65,9 +89,27 @@ window.processCheckout = async () => {
     }
   } catch (err) {
     console.error("Checkout error:", err);
+    if (err?.details?.code === "MENU_CHANGED") {
+      Cart.applyServerMenuChanged(err.details);
+      showToast("Menu or prices have changed. Please review your cart before paying.", "warning", 5000);
+      try {
+        const [freshRest, freshMenu] = await Promise.all([
+          DB.getRestaurant(),
+          DB.getMenuItems(RESTAURANT_ID)
+        ]);
+        if (typeof STUDENT_APP !== "undefined") {
+          STUDENT_APP.restaurant = freshRest;
+          STUDENT_APP.menuItems = freshMenu;
+          if (STUDENT_APP.currentRoute === "home" || STUDENT_APP.currentRoute === "menu") {
+            STUDENT_APP.refreshMenuViewSilently();
+          }
+        }
+      } catch (_) {}
+      return;
+    }
     showToast(err.message || "Payment could not be processed. Please retry.", "error");
     btn.disabled = false;
-    btn.innerHTML = `Pay &amp; Place Order • ₹${total}`;
+    btn.innerHTML = `Pay &amp; Place Order • ${totalStr}`;
   }
 };
 
@@ -115,9 +157,9 @@ const OrderPipeline = {
         <div class="active-order-header">
           <div>
             <div class="active-order-id">${escapeHTML(order.orderId)}</div>
-            <div class="active-order-vendor">${escapeHTML(order.vendorEmoji || "🏪")} ${escapeHTML(order.vendorName)}</div>
+            <div class="active-order-restaurant">${escapeHTML(order.vendorName || RESTAURANT_NAME)}</div>
             <div style="font-size:12px; opacity:0.85; margin-top:2px">
-              ${(order.items || []).map((i) => `${Number(i.qty)}x ${escapeHTML(i.name)}`).join(", ")} • <strong>₹${Number(order.totalAmount)}</strong>
+              ${(order.items || []).map((i) => `${Number(i.qty)}x ${escapeHTML(i.name)}`).join(", ")} • <strong>${formatPrice(order.totalAmount)}</strong>
             </div>
           </div>
           ${

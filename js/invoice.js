@@ -1,5 +1,5 @@
 // ============================================================
-//  Kuksi / CampusBites — js/invoice.js
+//  Kuksi — js/invoice.js
 //  Client-side PDF invoice generation using pinned jsPDF CDN
 // ============================================================
 
@@ -49,9 +49,9 @@ const InvoiceGenerator = {
       }
 
       doc.setFont("helvetica", "bold");
-      doc.text("Vendor:", pageWidth - 14, 65, { align: "right" });
+      doc.text("Restaurant:", pageWidth - 14, 65, { align: "right" });
       doc.setFont("helvetica", "normal");
-      doc.text(order.vendorName || "", pageWidth - 14, 71, { align: "right" });
+      doc.text(order.vendorName || RESTAURANT_NAME, pageWidth - 14, 71, { align: "right" });
 
       doc.setDrawColor(200, 200, 200);
       doc.line(14, 90, pageWidth - 14, 90);
