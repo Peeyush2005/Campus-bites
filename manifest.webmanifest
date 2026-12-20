@@ -1,7 +1,7 @@
 {
-  "name": "CampusBites — Smart Canteen",
-  "short_name": "CampusBites",
-  "description": "Smart canteen ordering, digital collection tokens, and live order tracking.",
+  "name": "Kuksi",
+  "short_name": "Kuksi",
+  "description": "Order ahead from Kuksi, track live, and pick up with your digital collection token.",
   "start_url": "/index.html",
   "display": "standalone",
   "background_color": "#F8F9FC",

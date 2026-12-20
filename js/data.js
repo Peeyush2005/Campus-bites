@@ -1,52 +1,8 @@
 // ============================================================
-//  Kuksi / CampusBites — js/data.js
-//  Public outlet showcase metadata (for unauthenticated landing)
-//  and pickup time-slot generator.
+//  Kuksi — js/data.js
+//  Pickup time-slot generator.
 //  Seed data lives in scripts/seed-data.js (never seeded by client).
 // ============================================================
-
-const PUBLIC_OUTLETS = Object.freeze([
-  {
-    vendorId: "vendor_1",
-    name: "Fano's Belur Iyengar's Bakery",
-    type: "Bakery + Snacks + Beverages",
-    emoji: "🍰",
-    distance: "150m",
-    prepTime: "10–15 min",
-    coverColor: "#F4C430",
-    logo: "images/logos/fanos_logo.jpg"
-  },
-  {
-    vendorId: "vendor_2",
-    name: "Kelvin Scale – Absolute Ice Cream",
-    type: "Ice Cream + Desserts + Beverages + Pizza",
-    emoji: "🍦",
-    distance: "200m",
-    prepTime: "5–10 min",
-    coverColor: "#0B3C6D",
-    logo: "images/logos/kelvinscale_logo.jpg"
-  },
-  {
-    vendorId: "vendor_3",
-    name: "Lassi Corner",
-    type: "Beverages + Shakes + Street Food + Snacks",
-    emoji: "🥤",
-    distance: "100m",
-    prepTime: "5–15 min",
-    coverColor: "#2E7D32",
-    logo: "images/logos/lassicorner_logo.jpg"
-  },
-  {
-    vendorId: "vendor_4",
-    name: "Chat Spot",
-    type: "Street Food + Chaat + Snacks + Beverages",
-    emoji: "🌮",
-    distance: "180m",
-    prepTime: "10–20 min",
-    coverColor: "#B71C1C",
-    logo: "images/logos/chatspot_logo.jpg"
-  }
-]);
 
 // ─── Time slot generator ───────────────────────────────────────
 function generateTimeSlots() {

@@ -362,38 +362,38 @@ function openLegalModal(type) {
     title = "Terms of Service";
     content = `
       <div style="text-align: left; padding: 10px; max-height: 60vh; overflow-y: auto;">
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">By using CampusBites, you agree to these Terms of Service, combining digital platform protections with rules for on-campus dining.</p>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">By using Kuksi, you agree to these Terms of Service governing online ordering and pickup.</p>
         
-        <h3 style="margin-top: 24px; margin-bottom: 8px; color: var(--accent);">Dining & Platform Specifics</h3>
+        <h3 style="margin-top: 24px; margin-bottom: 8px; color: var(--accent);">Ordering &amp; Platform Specifics</h3>
         
-        <h4 style="margin-top: 0; color: var(--accent);">Meal Plan Enrollment & Eligibility</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Account registration and ordering through this platform are restricted to bonafide students, faculty, and staff of Amity University. Accounts and ordering privileges are strictly non-transferable.</p>
+        <h4 style="margin-top: 0; color: var(--accent);">Account Eligibility</h4>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Account registration and ordering through this platform are subject to the restaurant's configured email domain rules. Accounts are non-transferable.</p>
         
-        <h4 style="margin-top: 0; color: var(--accent);">Billing & Payments</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Orders must be paid in full at checkout via the supported payment gateways. Payment deadlines and billing cycles for vendor settlements apply to authorized vendors only.</p>
+        <h4 style="margin-top: 0; color: var(--accent);">Billing &amp; Payments</h4>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Orders must be paid in full at checkout via the supported payment gateway (Razorpay). Prices shown in the cart are verified server-side before creating any payment order.</p>
         
-        <h4 style="margin-top: 0; color: var(--accent);">Refunds & Cancellations</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Order cancellations made before preparation begins are eligible for a full refund. Cancellations made while an order is being prepared are eligible for a partial (50%) refund. Ready or picked-up orders are strictly non-refundable.</p>
+        <h4 style="margin-top: 0; color: var(--accent);">Refunds &amp; Cancellations</h4>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Cancellations follow the active refund policy displayed at cancellation time. Ready, verified, or completed orders may not be eligible for refunds.</p>
         
         <h4 style="margin-top: 0; color: var(--accent);">Operating Hours</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Amity University and independent campus vendors reserve the right to modify operating times and dining hours based on campus demand, holidays, or unforeseen institutional closures.</p>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Kuksi reserves the right to modify operating times and item availability based on demand, holidays, or unforeseen closures.</p>
         
-        <h4 style="margin-top: 0; color: var(--accent);">Food Safety & Hygiene</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">All vendors operating on CampusBites adhere strictly to local health standards, FSSAI regulations, and university hygiene mandates. Vendors bear the sole responsibility for food quality and safety metrics.</p>
+        <h4 style="margin-top: 0; color: var(--accent);">Food Safety &amp; Hygiene</h4>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Food prepared and served by Kuksi adheres to applicable local health standards and FSSAI regulations.</p>
 
         <h3 style="margin-top: 24px; margin-bottom: 8px; color: var(--accent);">Digital Platform Protections</h3>
 
         <h4 style="margin-top: 0; color: var(--accent);">Acceptance of Terms</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">By creating an account and placing orders on CampusBites, you constitute explicit agreement to abide by these terms entirely.</p>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">By creating an account and placing orders on Kuksi, you agree to abide by these terms.</p>
 
         <h4 style="margin-top: 0; color: var(--accent);">Acceptable Conduct</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">You agree not to misuse the platform. Activities such as hacking, data scraping, placing fraudulent orders, or harassing vendors and other users are strictly prohibited and may result in university disciplinary action.</p>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">You agree not to misuse the platform. Activities such as unauthorized access, scraping, fraudulent orders, or abuse of staff and other users are strictly prohibited.</p>
 
         <h4 style="margin-top: 0; color: var(--accent);">Limitation of Liability</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">The university and the developers of CampusBites are not liable for indirect damages, service interruptions, missed pickup times, or graphical errors on the site.</p>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Kuksi and its operators are not liable for indirect damages, service interruptions, missed pickup windows, or display errors.</p>
 
         <h4 style="margin-top: 0; color: var(--accent);">Intellectual Property</h4>
-        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">Amity University and the platform creators assert ownership over the website's unique code, graphics, logos, and UI elements. Vendor-uploaded menu graphics remain property of the respective vendor.</p>
+        <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">All code, branding, text, and menu media on this platform remain the property of their respective owners.</p>
 
         <h4 style="margin-top: 0; color: var(--accent);">Privacy Policy Link</h4>
         <p style="margin-bottom:16px; font-size:14px; color:var(--text-dark)">To understand how your data (like student ID and order preferences) is handled, processed, and protected, please review our <a href="#" onclick="openLegalModal('privacy'); return false;" style="color:var(--accent); text-decoration:underline;">Privacy Policy</a>.</p>

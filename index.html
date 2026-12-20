@@ -5,14 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <meta name="theme-color" content="#0B3C6D" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <title>CampusBites | Amity University Smart Food Ordering</title>
-  
-  <!-- CSS -->
+  <title>Kuksi | Order Ahead, Skip the Line</title>
+
   <link rel="stylesheet" href="css/global.css" />
   <link rel="stylesheet" href="css/components.css" />
-  <link rel="stylesheet" href="css/landing.css" />
-  
-  <!-- Firebase SDKs (v8 legacy for simplicity here, swapped out smoothly in config if used) -->
+  <link rel="stylesheet" href="css/landing.css?v=2" />
+
+  <!-- Firebase SDKs -->
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
@@ -25,14 +24,12 @@
   <nav class="navbar">
     <a href="index.html" class="navbar-brand">
       <span class="brand-icon">🍽️</span>
-      Campus<span class="brand-accent">Bites</span>
+      <span class="brand-wordmark">Kuksi</span>
     </a>
     <div class="navbar-spacer"></div>
     <div class="navbar-actions">
-      <!-- Buttons removed as they are now in the Hero section -->
-      <button class="hamburger hide-desktop" onclick="document.querySelector('.navbar-actions').classList.toggle('open')" style="color:var(--text-dark); margin-left:12px">
-        <span></span><span></span><span></span>
-      </button>
+      <a href="#menu-preview" class="btn btn-ghost btn-sm hide-mobile">Today's Menu</a>
+      <a href="student-login.html" class="btn btn-primary btn-sm">Sign In</a>
     </div>
   </nav>
 
@@ -41,46 +38,28 @@
     <div class="hero-bg"></div>
     <div class="container" style="grid-template-columns: 1fr; text-align: center;">
       <div class="hero-content" style="display: flex; flex-direction: column; align-items: center; margin: 0 auto;">
-        <div style="display: flex; align-items: center; justify-content: center; gap: 24px; margin-bottom: 20px; flex-wrap: wrap;">
-          <h1 style="font-size: 3.2rem; line-height: 1.1; margin-bottom: 0; text-align: center;">Amity University<br/>Bengaluru</h1>
-        </div>
-        
-        <h2 style="font-size: 2.4rem; color: var(--accent); margin-bottom: 1rem;">CampusBites</h2>
-        <p style="text-align: center; max-width: 600px; margin: 0 auto 30px;">Pre-order food from your favourite Amity campus vendors. Avoid the crowds, and track your order in real-time.</p>
-        
-        <div class="hero-buttons" id="hero-action-buttons" style="justify-content: center; margin-bottom: 40px; gap: 15px;">
+        <h1 style="font-size: 3.4rem; line-height: 1.1; margin-bottom: 14px; text-align: center;">Kuksi</h1>
+        <p style="text-align: center; max-width: 580px; margin: 0 auto 30px;">Order ahead from Kuksi's live menu, track your order in real time, and pick up smoothly with your digital collection token.</p>
+
+        <div class="hero-buttons" id="hero-action-buttons" style="justify-content: center; margin-bottom: 24px; gap: 15px; flex-wrap: wrap;">
           <button class="btn btn-accent btn-lg" onclick="window.location.href='student-login.html'">Student Login</button>
           <button class="btn btn-ghost btn-lg" style="color:#fff; border-color:rgba(255,255,255,0.3)" onclick="window.location.href='faculty-login.html'">Faculty Login</button>
-          <button class="btn btn-outline btn-lg" style="color:#fff; border-color:rgba(255,255,255,0.3)" onclick="window.location.href='admin-login.html'">Vendor Login</button>
-        </div>
-
-        <div class="hero-stats" style="justify-content: center;">
-          <div class="hero-stat-item">
-            <span class="hero-stat-num">4</span>
-            <span class="hero-stat-label">Campus Outlets</span>
-          </div>
-          <div class="hero-stat-item">
-            <span class="hero-stat-num">300+</span>
-            <span class="hero-stat-label">Menu Items</span>
-          </div>
-          <div class="hero-stat-item">
-            <span class="hero-stat-num">10m</span>
-            <span class="hero-stat-label">Avg Pickup</span>
-          </div>
+          <button class="btn btn-outline btn-lg" style="color:#fff; border-color:rgba(255,255,255,0.3)" onclick="window.location.href='admin-login.html'">Staff &amp; Owner Login</button>
         </div>
       </div>
     </div>
   </header>
 
-  <!-- Vendors Section -->
-  <section id="vendors" class="vendors-section">
+  <!-- Today's Menu Preview -->
+  <section id="menu-preview" class="menu-preview-section">
     <div class="container">
       <div class="section-header" data-reveal>
-        <h2>Campus Outlets</h2>
-        <p>Browse live menus from all your favourite spots</p>
+        <h2>Today's Menu</h2>
+        <p>Live items available for ordering right now</p>
+        <div id="landing-restaurant-status" style="margin-top:10px"></div>
       </div>
-      
-      <div class="vendors-grid" id="featured-vendors">
+
+      <div class="preview-menu-grid" id="menu-preview-grid">
         <!-- Rendered by landing.js -->
       </div>
     </div>
@@ -91,7 +70,7 @@
     <div class="container">
       <div class="section-header" data-reveal>
         <h2>How It Works</h2>
-        <p>Your food, ready exactly when you need it</p>
+        <p>Freshly prepared, ready when you arrive</p>
       </div>
 
       <div class="steps-grid">
@@ -99,22 +78,22 @@
           <div class="step-icon">
             📱<div class="step-number">1</div>
           </div>
-          <h3>Pick & Pre-Order</h3>
-          <p>Browse menus, add items to cart, and select a convenient pickup time slot throughout your day.</p>
+          <h3>Pick &amp; Pre-Order</h3>
+          <p>Browse Kuksi's live menu, add items to your cart, and choose a convenient pickup slot.</p>
         </div>
         <div class="step-card" data-reveal style="transition-delay: 100ms">
           <div class="step-icon">
             ⏱<div class="step-number">2</div>
           </div>
           <h3>Track Live Status</h3>
-          <p>Watch your order progress from 'Preparing' to 'Ready'. We'll notify you when it's time to head over.</p>
+          <p>Follow your order from Paid to Preparing to Ready, with real-time updates in the app.</p>
         </div>
         <div class="step-card" data-reveal style="transition-delay: 200ms">
           <div class="step-icon">
             ✅<div class="step-number">3</div>
           </div>
-          <h3>Show Token & Enjoy</h3>
-          <p>Flash your secret 6-digit pickup token at the counter and grab your food.</p>
+          <h3>Show Token &amp; Enjoy</h3>
+          <p>Show your 6-digit digital token or QR code at the counter to collect your order.</p>
         </div>
       </div>
     </div>
@@ -125,66 +104,40 @@
     <div class="footer-grid">
       <div class="footer-col" style="grid-column: span 1">
         <div class="footer-brand">
-          🍽️ Campus<span class="brand-accent">Bites</span>
+          🍽️ Kuksi
         </div>
-        <p class="footer-tagline">The official smart food ordering system for Amity University. Skip the wait.</p>
-        <div class="footer-socials">
-          <a href="#" class="social-icon">IN</a>
-          <a href="#" class="social-icon">IG</a>
-          <a href="#" class="social-icon">FB</a>
-        </div>
+        <p class="footer-tagline">Online pre-ordering and digital token pickup for Kuksi.</p>
       </div>
-      
-        <div class="footer-col" style="grid-column: span 1">
-        <h4>Students</h4>
+
+      <div class="footer-col">
+        <h4>Order</h4>
         <ul>
           <li><a href="student-login.html">Student Login</a></li>
-        </ul>
-      </div>
-
-      <div class="footer-col">
-        <h4>Faculty</h4>
-        <ul>
           <li><a href="faculty-login.html">Faculty Login</a></li>
-          <li><a href="faculty-login.html">Priority Service</a></li>
-        </ul>
-      </div>
-      
-      <div class="footer-col">
-        <h4>Vendors</h4>
-        <ul>
-          <li><a href="admin-login.html">Vendor Portal</a></li>
-          <li><a href="admin-login.html">Menu Login</a></li>
         </ul>
       </div>
 
       <div class="footer-col">
-        <h4>Support</h4>
+        <h4>Management</h4>
         <ul>
-          <li><a href="#">Help Center</a></li>
-          <li><a href="#">Report an Issue</a></li>
-          <li><a href="#">Privacy Policy</a></li>
+          <li><a href="admin-login.html">Staff &amp; Owner Login</a></li>
         </ul>
       </div>
     </div>
-    
+
     <div class="footer-bottom">
-      <p>&copy; 2026 CampusBites. Smart Canteen Management.</p>
-      <p>Amity University</p>
+      <p>&copy; 2026 Kuksi.</p>
     </div>
   </footer>
 
-
-
-  <!-- Toast Container -->
   <div id="toast-container" style="position:fixed; bottom:24px; right:24px; z-index:9999; display:flex; flex-direction:column-reverse; gap:10px; pointer-events:none;"></div>
 
   <!-- Scripts -->
-  <script src="js/constants.js"></script>
-  <script src="js/config.js?v=3"></script>
-  <script src="js/data.js?v=2"></script>
-  <script src="js/utils.js?v=3"></script>
+  <script src="js/constants.js?v=3"></script>
+  <script src="js/config.js?v=6"></script>
+  <script src="js/data.js?v=3"></script>
+  <script src="js/utils.js?v=6"></script>
   <script src="js/auth.js?v=2"></script>
-  <script src="js/landing.js?v=2"></script>
+  <script src="js/landing.js?v=3"></script>
 </body>
 </html>

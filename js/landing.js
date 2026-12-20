@@ -1,12 +1,21 @@
 // ============================================================
-//  Kuksi / CampusBites — js/landing.js
-//  Landing page logic and outlet showcase rendering.
+//  Kuksi — js/landing.js
+//  Single-restaurant landing page: auth-aware hero CTA and
+//  live "Today's Menu" preview (via getPublicMenuPreview or Firestore).
 // ============================================================
 
 const LandingApp = {
+  _previewEndpoint() {
+    if (isEmulatorEnvironment()) {
+      return `http://127.0.0.1:5001/${firebaseConfig.projectId}/${FUNCTIONS_REGION}/getPublicMenuPreview`;
+    }
+    return `https://${FUNCTIONS_REGION}-${firebaseConfig.projectId}.cloudfunctions.net/getPublicMenuPreview`;
+  },
+
   async init() {
     const user = await AUTH.waitForAuthReady();
     let isSignedIn = false;
+    let ctaHref = "student-login.html";
 
     if (user) {
       try {
@@ -15,15 +24,25 @@ const LandingApp = {
         if (claims.role && claims.disabled !== true) {
           isSignedIn = true;
           const heroBtnCont = document.getElementById("hero-action-buttons");
-          if (heroBtnCont) {
-            if (claims.role === ROLES.OWNER) {
-              heroBtnCont.innerHTML = `<button class="btn btn-accent btn-lg" onclick="window.location.href='owner.html'">Open Owner Dashboard</button>`;
-            } else if (claims.role === ROLES.STAFF) {
-              heroBtnCont.innerHTML = `<button class="btn btn-accent btn-lg" onclick="window.location.href='admin.html'">Manage My Shop</button>`;
-            } else if (claims.role === ROLES.FACULTY) {
-              heroBtnCont.innerHTML = `<button class="btn btn-accent btn-lg" onclick="window.location.href='faculty.html'">Open Dashboard</button>`;
-            } else {
-              heroBtnCont.innerHTML = `<button class="btn btn-accent btn-lg" onclick="window.location.href='student.html'">Open Dashboard</button>`;
+          if (claims.role === ROLES.OWNER) {
+            ctaHref = "owner.html";
+            if (heroBtnCont) {
+              heroBtnCont.innerHTML = `<button class="btn btn-accent btn-lg" onclick="window.location.href='owner.html'">Open Owner Console</button>`;
+            }
+          } else if (claims.role === ROLES.STAFF) {
+            ctaHref = "admin.html";
+            if (heroBtnCont) {
+              heroBtnCont.innerHTML = `<button class="btn btn-accent btn-lg" onclick="window.location.href='admin.html'">Open Staff Portal</button>`;
+            }
+          } else if (claims.role === ROLES.FACULTY) {
+            ctaHref = "faculty.html";
+            if (heroBtnCont) {
+              heroBtnCont.innerHTML = `<button class="btn btn-accent btn-lg" onclick="window.location.href='faculty.html'">View Menu &amp; Order</button>`;
+            }
+          } else {
+            ctaHref = "student.html";
+            if (heroBtnCont) {
+              heroBtnCont.innerHTML = `<button class="btn btn-accent btn-lg" onclick="window.location.href='student.html'">View Menu &amp; Order</button>`;
             }
           }
         }
@@ -32,7 +51,7 @@ const LandingApp = {
       }
     }
 
-    await this.renderVendors(isSignedIn);
+    await this.renderMenuPreview(isSignedIn, ctaHref);
 
     window.addEventListener("scroll", debounce(() => {
       const nav = document.querySelector(".navbar");
@@ -42,74 +61,71 @@ const LandingApp = {
     }, 50));
   },
 
-  async renderVendors(isSignedIn) {
-    const gridEl = document.getElementById("featured-vendors");
+  async renderMenuPreview(isSignedIn, ctaHref) {
+    const statusEl = document.getElementById("landing-restaurant-status");
+    const gridEl = document.getElementById("menu-preview-grid");
     if (!gridEl) return;
 
-    let vendors = [];
-    if (isSignedIn) {
-      try {
-        vendors = await DB.getVendors();
-        vendors.sort((a, b) => {
-          if (a.isOpen === b.isOpen) return (b.rating || 0) - (a.rating || 0);
-          return a.isOpen ? -1 : 1;
-        });
-      } catch (err) {
-        console.warn("Failed to load live vendors:", err.message);
+    let restaurant = null;
+    let items = [];
+
+    try {
+      const res = await fetch(this._previewEndpoint(), { method: "GET" });
+      if (res.ok) {
+        const data = await res.json();
+        restaurant = data.restaurant || null;
+        items = Array.isArray(data.items) ? data.items : [];
       }
+    } catch (_) {
+      // Fallback for signed-in users if HTTP preview endpoint is unavailable
     }
 
-    if (!vendors.length) {
-      gridEl.innerHTML = PUBLIC_OUTLETS.map((v) => `
-        <a href="student-login.html" class="vendor-card" data-reveal>
-          <div class="vendor-card-cover" style="background:${v.coverColor}; color:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative;">
-            ${v.logo
-              ? `<img src="${v.logo}" alt="${v.name}" style="width:100%; height:100%; object-fit:contain; padding:10px; position:absolute; z-index:2; background:${v.coverColor}" onerror="this.style.opacity='0';" />`
-              : ""}
-            <span style="font-size:48px; position:relative; z-index:1">${v.emoji}</span>
-          </div>
-          <div class="vendor-card-body">
-            <h3 class="vendor-card-name">${v.name}</h3>
-            <p class="vendor-card-type truncate">${v.type}</p>
-            <div class="vendor-meta">
-              <div class="vendor-meta-item">📍 ${v.distance}</div>
-              <div class="vendor-meta-item">⏱ ${v.prepTime}</div>
-            </div>
-            <div class="flex justify-between items-center mt-4">
-              <span class="badge badge-primary">Sign in to order</span>
-            </div>
-          </div>
-        </a>
-      `).join("");
-      initScrollReveal();
+    if (items.length === 0 && isSignedIn) {
+      try {
+        const [restDoc, menuDocs] = await Promise.all([
+          DB.getRestaurant(),
+          DB.getMenuItems(RESTAURANT_ID)
+        ]);
+        restaurant = restDoc;
+        items = menuDocs
+          .filter((i) => i.available === true && isMenuItemWithinSchedule(i))
+          .slice(0, 12);
+      } catch (_) {}
+    }
+
+    if (statusEl && restaurant) {
+      const isOpen = restaurant.isOpen === true;
+      statusEl.innerHTML = `<span class="badge ${isOpen ? "badge-success" : "badge-error"}">${isOpen ? "OPEN NOW" : "CURRENTLY CLOSED"}</span>`;
+    }
+
+    if (items.length === 0) {
+      gridEl.innerHTML = `
+        <div class="empty-state" style="grid-column:1 / -1; background:var(--white); border:1px solid var(--border); border-radius:var(--radius-md); padding:40px 24px">
+          <div class="empty-icon">🍽️</div>
+          <h3>Menu is being updated</h3>
+          <p>Sign in to view live availability and place your order from ${escapeHTML(RESTAURANT_NAME)}.</p>
+          <a href="${escapeHTML(ctaHref)}" class="btn btn-primary mt-4">${isSignedIn ? "Open Menu" : "Sign In to Order"}</a>
+        </div>
+      `;
       return;
     }
 
-    gridEl.innerHTML = vendors.map((v) => {
-      const crowd = getCrowdLevel(v.orderCount || 0);
+    gridEl.innerHTML = items.map((item) => {
+      const media = item.photoUrl
+        ? `<img src="${escapeHTML(item.photoUrl)}" alt="${escapeHTML(item.name)}" class="preview-item-photo" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" /><span class="preview-item-emoji-fallback" style="display:none">${escapeHTML(item.emoji || "🍽️")}</span>`
+        : `<span>${escapeHTML(item.emoji || "🍽️")}</span>`;
       return `
-        <a href="student.html" class="vendor-card" data-reveal>
-          <div class="vendor-card-cover" style="background:${v.coverColor}; color:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative;">
-            ${v.logo
-              ? `<img src="${v.logo}" alt="${v.name}" style="width:100%; height:100%; object-fit:contain; padding:10px; position:absolute; z-index:2; background:${v.coverColor}" onerror="this.style.opacity='0';" />`
-              : ""}
-            <span style="font-size:48px; position:relative; z-index:1">${v.emoji}</span>
-            ${!v.isOpen ? `<div class="closed-banner" style="z-index:3">CLOSED</div>` : ""}
-          </div>
-          <div class="vendor-card-body">
-            <h3 class="vendor-card-name">${v.name}</h3>
-            <p class="vendor-card-type truncate">${v.type}</p>
-            <div class="vendor-meta">
-              <div class="vendor-meta-item">📍 ${v.distance}</div>
-              <div class="vendor-meta-item">⏱ ${v.prepTime}</div>
+        <a href="${escapeHTML(ctaHref)}" class="preview-menu-card" data-reveal>
+          <div class="preview-item-media">${media}</div>
+          <div class="preview-item-body">
+            <div class="preview-item-title-row">
+              <h3 class="preview-item-name">${escapeHTML(item.name)}</h3>
+              ${item.isSpecial ? `<span class="badge" style="background:#FEF3C7;color:#92400E;font-size:10px">★ Special</span>` : ""}
             </div>
-            <div class="flex justify-between items-center mt-4">
-              <div class="vendor-rating">
-                <span class="star">★</span> ${v.rating} <span style="font-weight:400;color:var(--text-light);font-size:12px">(${v.reviewCount})</span>
-              </div>
-              ${v.isOpen
-                ? `<div class="badge" style="background:${crowd.color}; color:${crowd.text}">Crowd: ${crowd.label}</div>`
-                : `<div class="badge badge-error">Closed Now</div>`}
+            ${item.description ? `<p class="preview-item-desc">${escapeHTML(item.description)}</p>` : `<p class="preview-item-cat">${escapeHTML(item.category || "")}</p>`}
+            <div class="preview-item-footer">
+              <span class="preview-item-price">${formatPrice(item.price)}</span>
+              <span class="text-xs text-primary font-600">${isSignedIn ? "Order →" : "Sign in to order →"}</span>
             </div>
           </div>
         </a>

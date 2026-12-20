@@ -1,10 +1,10 @@
 // ============================================================
-//  Kuksi / CampusBites — sw.js
+//  Kuksi — sw.js
 //  Shell-only Service Worker (caches static UI shell only;
 //  never caches Firestore, Auth, Functions, or Razorpay calls).
 // ============================================================
 
-const CACHE_NAME = "kuksi-shell-v1";
+const CACHE_NAME = "kuksi-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
