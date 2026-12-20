@@ -25,6 +25,7 @@ npm run test:rules:emu
 ```bash
 npm run test:functions:emu
 ```
+Includes Phases 0–4 plus `functions/test/phase5-single-restaurant.test.js` (vendor pinning, `MENU_CHANGED` integer-paise guard, IST scheduled availability, archive/restore, category CRUD, `expectedUpdatedAt` concurrency, audit logs, and idempotent migration script tests).
 
 ### 4. Phase 0 Live Emulator E2E Tests (Auth + Firestore + Functions + Hosting)
 ```bash
@@ -61,10 +62,13 @@ npm run test:e2e:phase4
 npm run test:phase4
 ```
 
-### 3. Full Emulator Suite (One-Command Local Run with Seeded Data & Dev Accounts)
+### 11. Full Emulator Suite (One-Command Local Run with Seeded Sample Data & Dev Accounts)
 ```bash
 npm run dev
 ```
-This starts Auth, Firestore, Functions, and Hosting emulators, seeds vendors/menu/config, and provisions emulator-only Owner, Staff, and Student accounts, then prints the local URLs (`http://127.0.0.1:5050`) and credentials.
+This starts Auth, Firestore, Functions, Hosting (and Storage if available), seeds `vendors/kuksi` + emulator-only `SAMPLE – ...` menu items (`scripts/seed.js --sample`), and provisions emulator-only Owner, Staff, and Student accounts, then prints the local URLs (`http://127.0.0.1:5050`) and credentials.
 
-*(Or start raw emulators manually with `npm run emulators` and run `scripts/seed.js` + `scripts/create-owner.js` separately.)*
+*(Or start raw emulators manually with `npm run emulators` and run `node scripts/seed.js --sample` + `scripts/create-owner.js` separately.)*
+
+### Browser E2E Note
+Playwright is not bundled in `package.json`. Install it separately if running automated browser checks for live price changes, sold-out/closed banners, and 375px mobile layouts.

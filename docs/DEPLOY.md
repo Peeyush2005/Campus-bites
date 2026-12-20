@@ -1,7 +1,7 @@
 # Production Deployment & Operations Runbook
 
-**Project:** `campus-bites-492e5` (Kuksi / CampusBites)  
-**Region:** `asia-south1` (Cloud Functions v2 & Firestore)  
+**Project:** `campus-bites-492e5` (Kuksi — single-restaurant ordering app)  
+**Region:** `asia-south1` (Cloud Functions v2, Firestore & Storage)  
 **CLI Verified Against:** `firebase-tools@16.0.1`
 
 ---
@@ -43,11 +43,11 @@
    ```bash
    npm run test:phase4
    ```
-2. Deploy Firestore rules, composite indexes, Cloud Functions, and Hosting:
+2. Deploy Firestore rules, Storage rules, composite indexes, Cloud Functions, and Hosting:
    ```bash
-   firebase deploy --only firestore:rules,firestore:indexes,functions,hosting
+   firebase deploy --only firestore:rules,storage,firestore:indexes,functions,hosting
    ```
-   *(Note: `firebase.json` `hosting.ignore` excludes `docs/**`, `functions/**`, `scripts/**`, `tests/**`, `*.md`, `*.docx`, `temp_docx.txt`, `firestore.*`, `package*.json`, `*.log`, and `emulator-data/**` from Hosting.)*
+   *(Note: `firebase.json` `hosting.ignore` excludes `docs/**`, `functions/**`, `scripts/**`, `tests/**`, `*.md`, `*.docx`, `temp_docx.txt`, `firestore.*`, `storage.rules`, `package*.json`, `*.log`, and `emulator-data/**` from Hosting.)*
 
 ---
 
@@ -64,22 +64,28 @@
 
 Run these Admin SDK scripts with Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `gcloud auth application-default login`):
 
-1. **Seed vendors, menu items, and default config (`config/app`, `config/features`, `config/refundPolicy`):**
+1. **Seed `vendors/kuksi` and default config (`config/app`, `config/features`, `config/refundPolicy`):**
    ```bash
    node scripts/seed.js
    ```
+   *(Production seed intentionally creates **no menu items** and leaves logo/address/phone/hours empty. The `--sample` flag refuses to run unless `FIRESTORE_EMULATOR_HOST` is set.)*
 2. **Provision the initial Owner account:**
    ```bash
    OWNER_EMAIL=owner@kuksi.app OWNER_PASSWORD='<strong-password>' OWNER_NAME='Kuksi Owner' \
      node scripts/create-owner.js
    ```
-3. **Migrate any legacy production records (dry-run first):**
+3. **Migrate legacy multi-vendor records (dry-run first, idempotent):**
+   ```bash
+   node scripts/migrate-single-restaurant.js
+   node scripts/migrate-single-restaurant.js --apply
+   ```
+   This creates/updates `vendors/kuksi`, backfills `archived: false` / `sortOrder` on kept items, marks legacy `vendor_1`–`vendor_4` docs and their items `archived: true, available: false, isOpen: false`, and reports (without modifying) any staff or inventory records bound to legacy IDs so the owner can rebind staff through `owner.html`. It **never** deletes documents or touches `orders`, `payments`, `tokens`, `inventoryLedger`, or `auditLogs`.
+4. **Legacy Phase 0 account/order migration (if not already run):**
    ```bash
    node scripts/migrate-phase0.js --dry-run
    node scripts/migrate-phase0.js
    ```
-   This strips any plaintext `password` fields from `users/*`, migrates `admin` → `staff`, disables legacy `*@campusbites.in` accounts whose credentials appeared in git history, syncs Auth custom claims, and migrates `pickedUp` → `completed`.
-4. **Create Staff Accounts:** Sign in to `owner.html` as the Owner and create individual staff accounts (`createStaffAccount`) with assigned `vendorId` and `{ orders, menu, inventory }` permissions.
+5. **Build the Menu & Create Staff Accounts:** Sign in to `owner.html` as the Owner → open **Menu Manager** → add categories and menu items (with prices, descriptions, optional photos, IST schedules, and specials) → open **Staff & Students** to create staff accounts (automatically pinned to `kuksi`).
 
 ---
 
